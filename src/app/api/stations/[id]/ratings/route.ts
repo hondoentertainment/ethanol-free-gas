@@ -1,5 +1,6 @@
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
+import { readJsonBody } from "@/lib/utils/params";
 import { NextRequest, NextResponse } from "next/server";
 
 function avg(values: number[]) {
@@ -70,7 +71,10 @@ export async function POST(
     return NextResponse.json({ error: "Supabase not configured" }, { status: 503 });
   }
 
-  const body = await request.json();
+  const body = await readJsonBody(request);
+  if (!body) {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
   const scores = {
     availability: Number(body.availability),
     access: Number(body.access),

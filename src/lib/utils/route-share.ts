@@ -1,22 +1,22 @@
+import { parseCoordinate } from "@/lib/utils/params";
+
 export interface RouteEndpoints {
   origin: { lat: number; lng: number };
   dest: { lat: number; lng: number };
+  /** "Austin → Dallas", when the endpoints came from a search. */
+  label?: string;
 }
 
 export function parseRouteParams(
   params: URLSearchParams
 ): RouteEndpoints | null {
-  const olat = Number(params.get("olat"));
-  const olng = Number(params.get("olng"));
-  const dlat = Number(params.get("dlat"));
-  const dlng = Number(params.get("dlng"));
+  // Number(null) is 0, so absent params must be told apart from real zeros.
+  const olat = parseCoordinate(params.get("olat"), "lat");
+  const olng = parseCoordinate(params.get("olng"), "lng");
+  const dlat = parseCoordinate(params.get("dlat"), "lat");
+  const dlng = parseCoordinate(params.get("dlng"), "lng");
 
-  if (
-    !Number.isFinite(olat) ||
-    !Number.isFinite(olng) ||
-    !Number.isFinite(dlat) ||
-    !Number.isFinite(dlng)
-  ) {
+  if (olat == null || olng == null || dlat == null || dlng == null) {
     return null;
   }
 

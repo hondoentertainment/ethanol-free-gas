@@ -1,3 +1,5 @@
+import { escapeHtml } from "@/lib/utils/escape";
+
 interface EmailPayload {
   to: string;
   subject: string;
@@ -45,10 +47,10 @@ export async function notifyAdminPremiumInquiry(data: {
     to: adminEmail,
     subject: `Premium inquiry: ${data.businessName}`,
     html: `
-      <p><strong>Business:</strong> ${data.businessName}</p>
-      <p><strong>Email:</strong> ${data.contactEmail}</p>
-      <p><strong>Station:</strong> ${data.stationName ?? "—"}</p>
-      <p><strong>Message:</strong> ${data.message ?? "—"}</p>
+      <p><strong>Business:</strong> ${escapeHtml(data.businessName)}</p>
+      <p><strong>Email:</strong> ${escapeHtml(data.contactEmail)}</p>
+      <p><strong>Station:</strong> ${escapeHtml(data.stationName ?? "—")}</p>
+      <p><strong>Message:</strong> ${escapeHtml(data.message ?? "—")}</p>
     `,
   });
 }

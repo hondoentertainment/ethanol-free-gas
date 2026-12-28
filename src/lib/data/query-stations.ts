@@ -1,3 +1,4 @@
+import { unstable_rethrow } from "next/navigation";
 import {
   fetchRouteWithMapbox,
   fetchRouteWithOsrm,
@@ -11,7 +12,7 @@ import {
   isPureGasDataAvailable,
 } from "@/lib/data/pure-gas";
 import { ALL_DEMO_STATIONS } from "@/lib/data/seed-stations";
-import { isSupabaseConfigured } from "@/lib/supabase/config";
+import { markDatabaseDown, shouldTryDatabase } from "@/lib/data/database-status";
 import { createClient } from "@/lib/supabase/server";
 import type {
   Station,
@@ -19,9 +20,17 @@ import type {
   StationWithMeta,
   Verification,
 } from "@/lib/types/station";
-import { boundingBox, haversineMiles } from "@/lib/utils/geo";
+import { reportError } from "@/lib/observability/report";
+import { toRegionCode } from "@/lib/data/regions";
 import {
-  distanceToPolylineMiles,
+  boundingBox,
+  boundsFromPoints,
+  haversineMiles,
+  type GeoBounds,
+} from "@/lib/utils/geo";
+import {
+  createRouteLocator,
+  padBounds,
   sortStationsForDisplay,
   type LatLng,
 } from "@/lib/utils/route";
@@ -49,266 +58,281 @@ export interface StationQueryParams {
   all?: boolean;
 }
 
-function getLocalStationPool(center?: { lat: number; lng: number }): StationWithMeta[] {
-  if (isPureGasDataAvailable()) {
-    return getAllPureGasStations(center);
+export type StationSource = "supabase" | "pure-gas" | "demo";
+
+export interface StationQueryResult {
+  stations: StationWithMeta[];
+  source: StationSource;
+}
+
+const MAX_RESULTS = 20000;
+const PAGE_SIZE = 1000;
+/** Cap simultaneous PostgREST requests. */
+const CONCURRENCY = 6;
+/** A paused or unreachable database should fall back quickly, not hang. */
+const QUERY_TIMEOUT_MS = 8000;
+
+/** PostgREST `or=` syntax gives these characters meaning, so drop them. */
+export function sanitizeSearchText(value: string): string {
+  return value.replace(/[,()"\\%*:]/g, " ").replace(/\s+/g, " ").trim();
+}
+
+function getCenter(params: StationQueryParams): LatLng | undefined {
+  return params.lat != null && params.lng != null
+    ? { lat: params.lat, lng: params.lng }
+    : undefined;
+}
+
+/**
+ * Adds distances, drops stations outside the radius or route corridor, sorts,
+ * and only then applies the limit, so a limit always keeps the best matches.
+ */
+export function refineStations(
+  stations: StationWithMeta[],
+  params: StationQueryParams,
+  radius: number,
+  limit: number
+): StationWithMeta[] {
+  const center = getCenter(params);
+  let results = stations;
+
+  if (params.routePolyline?.length) {
+    const locate = createRouteLocator(
+      params.routePolyline,
+      params.corridorMiles ?? 5
+    );
+    results = results.flatMap((station) => {
+      const position = locate(station);
+      return position
+        ? [
+            {
+              ...station,
+              distance_from_route_miles: position.distance,
+              route_mile: position.mile,
+            },
+          ]
+        : [];
+    });
+  } else if (center) {
+    results = results.map((station) => ({
+      ...station,
+      distance_miles: haversineMiles(
+        center.lat,
+        center.lng,
+        station.lat,
+        station.lng
+      ),
+    }));
+    if (!params.all) {
+      results = results.filter((s) => s.distance_miles! <= radius);
+    }
   }
-  if (!center) return [...ALL_DEMO_STATIONS];
-  return ALL_DEMO_STATIONS.map((station) => ({
-    ...station,
-    distance_miles: haversineMiles(
-      center.lat,
-      center.lng,
-      station.lat,
-      station.lng
-    ),
-  }));
+
+  return sortStationsForDisplay(results).slice(0, limit);
 }
 
 function filterLocalStations(params: StationQueryParams): StationWithMeta[] {
   const q = params.q?.trim().toLowerCase();
   const zip = params.zip?.trim();
   const city = params.city?.trim().toLowerCase();
-  const state = params.state?.trim().toLowerCase();
-  const classification = params.classification;
-  const radius = params.radius ?? 50;
-  const center =
-    params.lat != null && params.lng != null
-      ? { lat: params.lat, lng: params.lng }
-      : undefined;
+  const state = params.state ? toRegionCode(params.state) : undefined;
+  const pool = isPureGasDataAvailable()
+    ? getAllPureGasStations()
+    : ALL_DEMO_STATIONS;
 
-  let results = getLocalStationPool(center);
-
-  if (classification) {
-    results = results.filter((s) => s.classification === classification);
-  }
-  if (zip) {
-    results = results.filter((s) => s.zip?.startsWith(zip));
-  }
-  if (city) {
-    results = results.filter((s) => s.city.toLowerCase().includes(city));
-  }
-  if (state) {
-    results = results.filter((s) => s.state.toLowerCase() === state);
-  }
-  if (q) {
-    results = results.filter(
-      (s) =>
+  return pool.filter(
+    (s) =>
+      (!params.classification || s.classification === params.classification) &&
+      (!zip || s.zip?.startsWith(zip)) &&
+      (!city || s.city.toLowerCase().includes(city)) &&
+      (!state || s.state === state) &&
+      (!q ||
         s.name.toLowerCase().includes(q) ||
         s.address.toLowerCase().includes(q) ||
         s.city.toLowerCase().includes(q) ||
-        (s.zip?.toLowerCase().includes(q) ?? false)
-    );
-  }
-
-  if (params.routePolyline?.length) {
-    const corridor = params.corridorMiles ?? 5;
-    results = results
-      .map((station) => ({
-        ...station,
-        distance_from_route_miles: distanceToPolylineMiles(
-          { lat: station.lat, lng: station.lng },
-          params.routePolyline!
-        ),
-      }))
-      .filter((s) => s.distance_from_route_miles <= corridor);
-  } else if (center) {
-    results = results
-      .map((station) => ({
-        ...station,
-        distance_miles: haversineMiles(
-          center.lat,
-          center.lng,
-          station.lat,
-          station.lng
-        ),
-      }))
-      .filter((s) => params.all || s.distance_miles <= radius);
-  }
-
-  return sortStationsForDisplay(results);
+        s.zip?.toLowerCase().includes(q))
+  );
 }
 
-export async function queryStations(
-  params: StationQueryParams
-): Promise<StationWithMeta[]> {
-  const radius = Math.min(Math.max(params.radius ?? 25, 1), 100);
-  const limit = Math.min(
-    Math.max(params.limit ?? (params.all ? 20000 : 50), 1),
-    20000
-  );
-  const center =
-    params.lat != null && params.lng != null
-      ? { lat: params.lat, lng: params.lng }
-      : undefined;
-
-  if (!isSupabaseConfigured()) {
-    return filterLocalStations({ ...params, radius }).slice(0, limit);
+function searchBounds(
+  params: StationQueryParams,
+  radius: number
+): GeoBounds | null {
+  if (params.routePolyline?.length) {
+    return padBounds(
+      boundsFromPoints(params.routePolyline)!,
+      params.corridorMiles ?? 5
+    );
   }
+  const center = getCenter(params);
+  return center && !params.all
+    ? boundingBox(center.lat, center.lng, radius)
+    : null;
+}
 
+type PageResult = {
+  data: unknown[] | null;
+  count?: number | null;
+  error: { message: string } | null;
+};
+
+/**
+ * Fetches every matching row. PostgREST caps a response at 1000 rows whatever
+ * limit is asked for, so read the count with page one, then the rest in parallel.
+ */
+async function fetchAllPages<T>(
+  fetchPage: (
+    from: number,
+    to: number,
+    withCount: boolean
+  ) => PromiseLike<PageResult>,
+  max: number
+): Promise<T[]> {
+  const first = await fetchPage(0, Math.min(PAGE_SIZE, max) - 1, true);
+  if (first.error) throw new Error(first.error.message);
+  const rows = [...((first.data ?? []) as T[])];
+  const total = Math.min(first.count ?? rows.length, max);
+
+  const starts: number[] = [];
+  for (let from = PAGE_SIZE; from < total; from += PAGE_SIZE) starts.push(from);
+  for (let i = 0; i < starts.length; i += CONCURRENCY) {
+    const pages = await Promise.all(
+      starts
+        .slice(i, i + CONCURRENCY)
+        .map((from) =>
+          fetchPage(from, Math.min(from + PAGE_SIZE, total) - 1, false)
+        )
+    );
+    for (const { data, error } of pages) {
+      if (error) throw new Error(error.message);
+      rows.push(...((data ?? []) as T[]));
+    }
+  }
+  return rows;
+}
+
+async function queryDatabase(
+  params: StationQueryParams,
+  radius: number,
+  limit: number
+): Promise<StationWithMeta[]> {
   const supabase = await createClient();
+  const bounds = searchBounds(params, radius);
+  const q = params.q ? sanitizeSearchText(params.q) : "";
 
-  // Rebuild a fresh filtered query per page. PostgREST caps a single response
-  // at its `max-rows` setting (1000 here), so anything larger must be fetched
-  // with stable, ordered .range() pagination — otherwise the nationwide "all"
-  // view silently truncates to 1000 stations.
-  const buildQuery = (opts?: { withCount?: boolean }) => {
+  const rows = await fetchAllPages<Station>((from, to, withCount) => {
     let query = supabase
       .from("stations")
-      .select(
-        STATION_LIST_COLUMNS,
-        opts?.withCount ? { count: "exact" } : undefined
-      )
+      .select(STATION_LIST_COLUMNS, withCount ? { count: "exact" } : undefined)
       .order("id", { ascending: true });
 
     if (params.classification) {
       query = query.eq("classification", params.classification);
     }
-    if (params.zip) {
-      query = query.ilike("zip", `${params.zip}%`);
-    }
-    if (params.city) {
-      query = query.ilike("city", `%${params.city}%`);
-    }
-    if (params.state) {
-      query = query.ilike("state", params.state);
-    }
-    if (params.q) {
+    if (params.zip) query = query.ilike("zip", `${params.zip}%`);
+    if (params.city) query = query.ilike("city", `%${params.city}%`);
+    if (params.state) query = query.ilike("state", toRegionCode(params.state));
+    if (q) {
       query = query.or(
-        `name.ilike.%${params.q}%,address.ilike.%${params.q}%,city.ilike.%${params.q}%,zip.ilike.%${params.q}%`
+        `name.ilike.%${q}%,address.ilike.%${q}%,city.ilike.%${q}%,zip.ilike.%${q}%`
       );
     }
-
-    if (center && !params.routePolyline?.length && !params.all) {
-      const box = boundingBox(center.lat, center.lng, radius);
+    if (bounds) {
       query = query
-        .gte("lat", box.minLat)
-        .lte("lat", box.maxLat)
-        .gte("lng", box.minLng)
-        .lte("lng", box.maxLng);
+        .gte("lat", bounds.minLat)
+        .lte("lat", bounds.maxLat)
+        .gte("lng", bounds.minLng)
+        .lte("lng", bounds.maxLng);
     }
+    return query
+      .range(from, to)
+      .retry(false)
+      .abortSignal(AbortSignal.timeout(QUERY_TIMEOUT_MS));
+    // Distance can only be ranked here, so a geographic search needs every row
+    // in its box. Applying the limit in the query would return arbitrary ones.
+  }, bounds ? MAX_RESULTS : limit);
 
-    if (params.routePolyline?.length) {
-      const lats = params.routePolyline.map((p) => p.lat);
-      const lngs = params.routePolyline.map((p) => p.lng);
-      const corridor = params.corridorMiles ?? 5;
-      const latPad = corridor / 69;
-      const lngPad =
-        corridor /
-        (69 * Math.cos(((Math.min(...lats) + Math.max(...lats)) / 2) * (Math.PI / 180)));
-      query = query
-        .gte("lat", Math.min(...lats) - latPad)
-        .lte("lat", Math.max(...lats) + latPad)
-        .gte("lng", Math.min(...lngs) - lngPad)
-        .lte("lng", Math.max(...lngs) + lngPad);
-    }
+  const stations = refineStations(
+    rows.map((row) => enrichStation(row, [])),
+    params,
+    radius,
+    limit
+  );
+  if (stations.length === 0) return [];
 
-    return query;
-  };
-
-  const PAGE_SIZE = 1000;
-  const stations: Station[] = [];
-
-  if (limit <= PAGE_SIZE) {
-    // Single page (regional / search) — one round trip.
-    const { data: page, error } = await buildQuery().range(0, limit - 1);
-    if (error) throw new Error(error.message);
-    stations.push(...((page ?? []) as Station[]));
-  } else {
-    // Large set (nationwide "all"). Fetch the first page together with an exact
-    // count, then request the remaining pages in parallel instead of walking
-    // ~18 sequential round trips.
-    const {
-      data: firstPage,
-      count,
-      error,
-    } = await buildQuery({ withCount: true }).range(0, PAGE_SIZE - 1);
-    if (error) throw new Error(error.message);
-    stations.push(...((firstPage ?? []) as Station[]));
-
-    const total = Math.min(count ?? stations.length, limit);
-    const pageStarts: number[] = [];
-    for (let from = PAGE_SIZE; from < total; from += PAGE_SIZE) {
-      pageStarts.push(from);
-    }
-
-    // Cap concurrency so we don't open too many simultaneous PostgREST requests.
-    const CONCURRENCY = 6;
-    for (let i = 0; i < pageStarts.length; i += CONCURRENCY) {
-      const batch = pageStarts.slice(i, i + CONCURRENCY);
-      const pages = await Promise.all(
-        batch.map((from) =>
-          buildQuery().range(from, Math.min(from + PAGE_SIZE, total) - 1)
+  // Very large .in() lists produce an oversized URL, so past a threshold read
+  // the much smaller verifications table instead and match in memory.
+  const VERIFICATION_IN_LIMIT = 300;
+  const ids =
+    stations.length <= VERIFICATION_IN_LIMIT ? stations.map((s) => s.id) : null;
+  const verifications = await fetchAllPages<Verification>(
+    (from, to, withCount) => {
+      let query = supabase
+        .from("verifications")
+        .select(
+          "station_id,status,created_at,notes",
+          withCount ? { count: "exact" } : undefined
         )
-      );
-      for (const { data: page, error: pageError } of pages) {
-        if (pageError) throw new Error(pageError.message);
-        stations.push(...((page ?? []) as Station[]));
-      }
-    }
-  }
-
-  const stationRows = stations;
-  const stationIds = stationRows.map((s) => s.id);
-
-  let verifications: Verification[] = [];
-  if (stationIds.length > 0) {
-    // PostgREST rejects very large .in() lists (the nationwide "all" view can
-    // include 17k+ ids, producing a multi-hundred-KB query string → 500).
-    // Above a threshold, fetch the much smaller verifications table in full and
-    // group it in memory instead of filtering by id.
-    const VERIFICATION_IN_LIMIT = 300;
-    let verificationQuery = supabase
-      .from("verifications")
-      .select("station_id,status,created_at,notes")
-      .order("created_at", { ascending: false })
-      .limit(100000);
-
-    if (stationIds.length <= VERIFICATION_IN_LIMIT) {
-      verificationQuery = verificationQuery.in("station_id", stationIds);
-    }
-
-    const { data: verificationRows, error: verificationError } =
-      await verificationQuery;
-
-    if (verificationError) throw new Error(verificationError.message);
-    verifications = (verificationRows ?? []) as Verification[];
-  }
-
-  // Group once (O(n)) instead of filtering per station (O(n·m)).
-  const verificationsByStation = new Map<string, Verification[]>();
-  for (const verification of verifications) {
-    const list = verificationsByStation.get(verification.station_id);
-    if (list) list.push(verification);
-    else verificationsByStation.set(verification.station_id, [verification]);
-  }
-
-  let enriched = stationRows.map((station) =>
-    enrichStation(
-      station,
-      verificationsByStation.get(station.id) ?? [],
-      center
-    )
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: true });
+      if (ids) query = query.in("station_id", ids);
+      return query
+        .range(from, to)
+        .retry(false)
+        .abortSignal(AbortSignal.timeout(QUERY_TIMEOUT_MS));
+    },
+    100000
   );
 
-  if (params.routePolyline?.length) {
-    const corridor = params.corridorMiles ?? 5;
-    enriched = enriched
-      .map((station) => ({
-        ...station,
-        distance_from_route_miles: distanceToPolylineMiles(
-          { lat: station.lat, lng: station.lng },
-          params.routePolyline!
-        ),
-      }))
-      .filter((s) => s.distance_from_route_miles <= corridor);
-  } else if (center && !params.all) {
-    enriched = enriched
-      .filter((s) => (s.distance_miles ?? 0) <= radius)
-      .sort((a, b) => (a.distance_miles ?? 0) - (b.distance_miles ?? 0));
+  const byStation = new Map<string, Verification[]>();
+  for (const verification of verifications) {
+    const list = byStation.get(verification.station_id);
+    if (list) list.push(verification);
+    else byStation.set(verification.station_id, [verification]);
+  }
+  return stations.map((station) => {
+    const list = byStation.get(station.id);
+    return list ? enrichStation(station, list) : station;
+  });
+}
+
+/**
+ * Queries the database, or the station list bundled with the app when the
+ * database is not configured or cannot be reached.
+ */
+export async function queryStationsWithSource(
+  params: StationQueryParams
+): Promise<StationQueryResult> {
+  const radius = Math.min(Math.max(params.radius ?? 25, 1), 100);
+  const limit = Math.min(
+    Math.max(params.limit ?? (params.all ? MAX_RESULTS : 50), 1),
+    MAX_RESULTS
+  );
+
+  if (shouldTryDatabase()) {
+    try {
+      return {
+        stations: await queryDatabase(params, radius, limit),
+        source: "supabase",
+      };
+    } catch (error) {
+      unstable_rethrow(error);
+      if (!isPureGasDataAvailable()) throw error;
+      markDatabaseDown();
+      reportError(error, { fallback: "pure-gas" });
+    }
   }
 
-  return sortStationsForDisplay(enriched);
+  return {
+    stations: refineStations(filterLocalStations(params), params, radius, limit),
+    source: isPureGasDataAvailable() ? "pure-gas" : "demo",
+  };
+}
+
+export async function queryStations(
+  params: StationQueryParams
+): Promise<StationWithMeta[]> {
+  return (await queryStationsWithSource(params)).stations;
 }
 
 export async function fetchMapboxRoute(

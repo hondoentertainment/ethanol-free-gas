@@ -1,6 +1,6 @@
 "use client";
 
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import L from "leaflet";
 import "leaflet/dist/leaflet.css";
 import "leaflet.markercluster/dist/MarkerCluster.css";
@@ -19,11 +19,8 @@ interface LeafletMapViewProps {
   flyTo?: { lat: number; lng: number } | null;
   initialViewState?: { latitude: number; longitude: number; zoom: number };
   onSelectStation: (station: StationWithMeta) => void;
-  onMoveEnd?: (center: { lat: number; lng: number }) => void;
   onViewportChange?: (view: { lat: number; lng: number; zoom: number }) => void;
 }
-
-const pinColor = (station: StationWithMeta) => getPinColor(station);
 
 export function LeafletMapView({
   stations,
@@ -34,34 +31,21 @@ export function LeafletMapView({
   flyTo,
   initialViewState,
   onSelectStation,
-  onMoveEnd,
   onViewportChange,
 }: LeafletMapViewProps) {
   const containerRef = useRef<HTMLDivElement>(null);
   const mapRef = useRef<L.Map | null>(null);
   const clusterRef = useRef<L.MarkerClusterGroup | null>(null);
   const routeRef = useRef<L.Polyline | null>(null);
-  const userLocationRef = useRef<L.CircleMarker | null>(null);
-  const stationMapRef = useRef<Map<string, StationWithMeta>>(new Map());
-  const onMoveEndRef = useRef(onMoveEnd);
+  const markersRef = useRef<Map<string, L.CircleMarker>>(new Map());
+  const highlightedRef = useRef<string | null>(null);
   const onViewportChangeRef = useRef(onViewportChange);
   const suppressMoveEndRef = useRef(false);
-  const pendingFitRef = useRef(false);
   const [mapReady, setMapReady] = useState(false);
-
-  useEffect(() => {
-    onMoveEndRef.current = onMoveEnd;
-  }, [onMoveEnd]);
 
   useEffect(() => {
     onViewportChangeRef.current = onViewportChange;
   }, [onViewportChange]);
-
-  const stationIndex = useMemo(() => {
-    const map = new Map<string, StationWithMeta>();
-    stations.forEach((s) => map.set(s.id, s));
-    return map;
-  }, [stations]);
 
   useEffect(() => {
     if (!containerRef.current || mapRef.current) return;
@@ -80,13 +64,15 @@ export function LeafletMapView({
 
     L.control.zoom({ position: "topright" }).addTo(map);
 
-    const cluster = L.markerClusterGroup({ maxClusterRadius: 50, showCoverageOnHover: false });
+    const cluster = L.markerClusterGroup({
+      maxClusterRadius: 50,
+      showCoverageOnHover: false,
+    });
     map.addLayer(cluster);
 
     map.on("moveend", () => {
       if (suppressMoveEndRef.current) return;
       const center = map.getCenter();
-      onMoveEndRef.current?.({ lat: center.lat, lng: center.lng });
       onViewportChangeRef.current?.({
         lat: center.lat,
         lng: center.lng,
@@ -114,39 +100,53 @@ export function LeafletMapView({
 
   useEffect(() => {
     const cluster = clusterRef.current;
-    const map = mapRef.current;
-    if (!cluster || !map) return;
+    if (!cluster) return;
 
-    cluster.clearLayers();
-    stationMapRef.current = stationIndex;
-
-    stations.forEach((station) => {
+    const markers = new Map<string, L.CircleMarker>();
+    for (const station of stations) {
+      const color = getPinColor(station);
       const marker = L.circleMarker([station.lat, station.lng], {
-        radius: selectedId === station.id ? 9 : 7,
-        color: pinColor(station),
-        fillColor: pinColor(station),
+        radius: 7,
+        color,
+        fillColor: color,
         fillOpacity: 0.9,
-        weight: selectedId === station.id ? 3 : 2,
+        weight: 2,
       });
       marker.on("click", () => onSelectStation(station));
-      cluster.addLayer(marker);
-    });
-
-    if (userLocationRef.current) {
-      map.removeLayer(userLocationRef.current);
-      userLocationRef.current = null;
+      markers.set(station.id, marker);
     }
+    // Replacing in bulk is far faster than adding thousands of pins singly.
+    cluster.clearLayers();
+    cluster.addLayers([...markers.values()]);
+    markersRef.current = markers;
+    highlightedRef.current = null;
+  }, [stations, onSelectStation, mapReady]);
 
-    if (userLocation) {
-      userLocationRef.current = L.circleMarker([userLocation.lat, userLocation.lng], {
-        radius: 8,
-        color: STATION_COLORS.userLocation,
-        fillColor: "#3b82f6",
-        fillOpacity: 1,
-        weight: 2,
-      }).addTo(map);
-    }
-  }, [stations, stationIndex, selectedId, userLocation, onSelectStation]);
+  useEffect(() => {
+    const restyle = (id: string | null, radius: number, weight: number) => {
+      const marker = id ? markersRef.current.get(id) : undefined;
+      marker?.setStyle({ weight });
+      marker?.setRadius(radius);
+    };
+    restyle(highlightedRef.current, 7, 2);
+    restyle(selectedId, 9, 3);
+    highlightedRef.current = selectedId;
+  }, [selectedId, stations, mapReady]);
+
+  useEffect(() => {
+    const map = mapRef.current;
+    if (!map || !userLocation) return;
+    const marker = L.circleMarker([userLocation.lat, userLocation.lng], {
+      radius: 8,
+      color: STATION_COLORS.userLocation,
+      fillColor: "#3b82f6",
+      fillOpacity: 1,
+      weight: 2,
+    }).addTo(map);
+    return () => {
+      marker.remove();
+    };
+  }, [userLocation, mapReady]);
 
   useEffect(() => {
     const map = mapRef.current;
@@ -163,56 +163,44 @@ export function LeafletMapView({
         { color: STATION_COLORS.route, weight: 4, opacity: 0.85 }
       ).addTo(map);
     }
-  }, [routePolyline]);
+  }, [routePolyline, mapReady]);
+
+  // Moves made by the app are not remembered as the user's own viewport.
+  const moveMap = useCallback((move: (map: L.Map) => void) => {
+    const map = mapRef.current;
+    if (!map) return;
+    suppressMoveEndRef.current = true;
+    move(map);
+    window.setTimeout(() => {
+      suppressMoveEndRef.current = false;
+    }, 1200);
+  }, []);
 
   useEffect(() => {
-    const map = mapRef.current;
-    if (!map || !mapReady) {
-      pendingFitRef.current = Boolean(fitToStations && stations.length > 0);
-      return;
-    }
+    if (!mapReady || !flyTo) return;
+    moveMap((map) => map.flyTo([flyTo.lat, flyTo.lng], 10, { duration: 0.8 }));
+  }, [flyTo, mapReady, moveMap]);
 
-    const runProgrammaticMove = (action: () => void) => {
-      suppressMoveEndRef.current = true;
-      action();
-      window.setTimeout(() => {
-        suppressMoveEndRef.current = false;
-      }, 1200);
-    };
-
-    if (flyTo) {
-      pendingFitRef.current = false;
-      runProgrammaticMove(() =>
-        map.flyTo([flyTo.lat, flyTo.lng], 12, { duration: 0.8 })
-      );
-      return;
-    }
-
-    if (fitToStations && stations.length > 0) {
-      pendingFitRef.current = false;
-      const bounds = boundsFromPoints(
-        stations.map((s) => ({ lat: s.lat, lng: s.lng }))
-      );
-      if (bounds) {
-        runProgrammaticMove(() =>
-          map.fitBounds(
-            [
-              [bounds.minLat, bounds.minLng],
-              [bounds.maxLat, bounds.maxLng],
-            ],
-            { padding: [40, 40], maxZoom: 12 }
-          )
-        );
-      }
-    }
-  }, [flyTo, fitToStations, stations, mapReady]);
+  useEffect(() => {
+    if (!mapReady || !fitToStations) return;
+    const bounds = boundsFromPoints(
+      routePolyline?.length ? routePolyline : stations
+    );
+    if (!bounds) return;
+    moveMap((map) =>
+      map.fitBounds(
+        [
+          [bounds.minLat, bounds.minLng],
+          [bounds.maxLat, bounds.maxLng],
+        ],
+        { padding: [40, 40], maxZoom: 12 }
+      )
+    );
+  }, [fitToStations, stations, routePolyline, mapReady, moveMap]);
 
   return (
     <div className="relative h-full w-full">
       <div ref={containerRef} className="h-full w-full" />
-      <p className="absolute bottom-2 left-2 rounded-md bg-white/90 px-2 py-1 text-[10px] text-zinc-600 shadow">
-        Map data © OpenStreetMap
-      </p>
     </div>
   );
 }

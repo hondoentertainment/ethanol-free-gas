@@ -4,7 +4,7 @@ import {
   stateFromMapQuery,
   statePagePath,
 } from "@/lib/content/region-links";
-import { getRegionName } from "@/lib/data/state-stats";
+import { getRegionName } from "@/lib/data/region-names";
 
 interface RelatedRegionLinksProps {
   /** Optional map deep-link query (`state=FL&country=US`). */

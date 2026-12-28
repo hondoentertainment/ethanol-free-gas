@@ -1,7 +1,7 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { getCachedStations } from "@/lib/offline/station-cache";
+import { hasCachedStations } from "@/lib/offline/station-cache";
 
 export function OfflineBanner() {
   const [offline, setOffline] = useState(false);
@@ -9,11 +9,11 @@ export function OfflineBanner() {
 
   useEffect(() => {
     setOffline(!navigator.onLine);
-    setHasCache(Boolean(getCachedStations()));
+    void hasCachedStations().then(setHasCache);
 
     function handleOffline() {
       setOffline(true);
-      setHasCache(Boolean(getCachedStations()));
+      void hasCachedStations().then(setHasCache);
     }
     function handleOnline() {
       setOffline(false);

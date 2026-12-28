@@ -7,6 +7,7 @@ import {
   getRegionName,
   US_STATE_NAMES,
 } from "@/lib/data/state-stats";
+import { JsonLd } from "@/components/seo/JsonLd";
 import { getSiteUrl } from "@/lib/site-url";
 import { slugify } from "@/lib/utils/slug";
 import type { StationWithMeta } from "@/lib/types/station";
@@ -112,10 +113,7 @@ export default async function CityPage({
 
   return (
     <div className="mx-auto w-full max-w-3xl px-4 py-6">
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
-      />
+      <JsonLd data={jsonLd} />
       <nav className="text-sm text-zinc-500">
         <Link href="/states" className="font-medium text-sky-700 hover:text-sky-800">
           Regions

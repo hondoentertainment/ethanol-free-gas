@@ -85,3 +85,10 @@ body {
 .animate-fade-in {
   animation: fade-in 0.18s ease-out;
 }
+
+/* Clear the search panel, which covers the top of the map on phones. */
+@media (max-width: 640px) {
+  .leaflet-top.leaflet-right {
+    top: 11.5rem;
+  }
+}

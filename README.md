@@ -26,7 +26,7 @@ npx supabase db push         # apply migrations
 npm run dev
 ```
 
-Open http://localhost:3000. Without Supabase, the app runs in **demo mode**.
+Open http://localhost:3000. Without Supabase, or when it cannot be reached, the map, search, and station pages use the pure-gas.org list bundled in `data/`; accounts, verifications, photos, ratings, and alerts need the database.
 
 ## Scripts
 
@@ -91,7 +91,7 @@ src/app/              Next.js pages and API routes
 src/components/       Map, search, station, layout UI
 src/lib/content/      Guides and help docs content
 src/lib/              Supabase, types, utilities
-supabase/migrations/  PostgreSQL schema (12 migrations)
+supabase/migrations/  PostgreSQL schema (13 migrations)
 docs/                 Operator and developer documentation
 scripts/              Import, setup, smoke test tooling
 ```

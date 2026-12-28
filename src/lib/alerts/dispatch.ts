@@ -1,6 +1,7 @@
 import { createServiceClient } from "@/lib/supabase/admin";
 import { sendEmail } from "@/lib/email/send";
 import { sendWebPush } from "@/lib/push/web-push";
+import { escapeHtml } from "@/lib/utils/escape";
 import { haversineMiles } from "@/lib/utils/geo";
 import type { AlertType } from "@/lib/types/alerts";
 import type { VerificationStatus } from "@/lib/types/station";
@@ -139,7 +140,7 @@ export async function dispatchFuelAlerts(
       sendEmail({
         to: sub.email!,
         subject: copy.title,
-        html: `<p>${copy.body}</p><p><a href="${getSiteUrl()}${stationUrl}">View station</a></p>`,
+        html: `<p>${escapeHtml(copy.body)}</p><p><a href="${getSiteUrl()}${stationUrl}">View station</a></p>`,
       })
     )
   );

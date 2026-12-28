@@ -3,6 +3,8 @@ import { withSentryConfig } from "@sentry/nextjs";
 
 const nextConfig: NextConfig = {
   transpilePackages: ["mapbox-gl"],
+  // Read at runtime with fs, so make sure every deployment includes it.
+  outputFileTracingIncludes: { "/**": ["./data/pure-gas-stations.json"] },
   images: {
     remotePatterns: [
       { protocol: "https", hostname: "*.supabase.co", pathname: "/storage/**" },

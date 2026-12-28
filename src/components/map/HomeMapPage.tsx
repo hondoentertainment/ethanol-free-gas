@@ -15,9 +15,13 @@ import {
 import { StationBottomSheet } from "@/components/station/StationBottomSheet";
 import { VerifyStationNudge } from "@/components/map/VerifyStationNudge";
 import { useProfile } from "@/hooks/useProfile";
-import { ALL_DEMO_STATIONS } from "@/lib/data/seed-stations";
-import { isSupabaseConfigured } from "@/lib/supabase/config";
-import { cacheStations, getCachedStations, isNationwideCache } from "@/lib/offline/station-cache";
+import { decodeStations } from "@/lib/data/compact-stations";
+import {
+  filterStations,
+  NEARBY_RADIUS_MILES,
+  type SearchPlace,
+} from "@/lib/map/filter-stations";
+import { cacheStations, getCachedStations } from "@/lib/offline/station-cache";
 import {
   cacheMapViewport,
   getCachedMapViewport,
@@ -25,268 +29,160 @@ import {
 } from "@/lib/offline/map-viewport-cache";
 import { saveRoute } from "@/lib/offline/saved-routes";
 import type { StationWithMeta } from "@/lib/types/station";
-import { haversineMiles } from "@/lib/utils/geo";
 import {
   buildRouteShareUrl,
   parseRouteParams,
   type RouteEndpoints,
 } from "@/lib/utils/route-share";
-import { isNegativeListingStatus } from "@/lib/utils/listing-status";
-import { sortStationsForDisplay } from "@/lib/utils/route";
+import { relativeTime } from "@/lib/utils/relative-time";
 
 const EMPTY_FILTERS: SearchFilters = {
   q: "",
-  zip: "",
   city: "",
   state: "",
   classification: "",
 };
 
-const NEARBY_RADIUS_MILES = 50;
-const REGIONAL_RADIUS_MILES = 100;
+type LatLng = { lat: number; lng: number };
+type DataSource = "supabase" | "pure-gas" | "demo" | "cache";
 
-function applyClientFilters(
-  stations: StationWithMeta[],
-  filters: SearchFilters,
-  nearbyOnly: boolean,
-  hideInactive: boolean,
-  userLocation: { lat: number; lng: number } | null
-): StationWithMeta[] {
-  let results = [...stations];
-  const q = filters.q.trim().toLowerCase();
-
-  if (hideInactive) {
-    results = results.filter(
-      (s) => !isNegativeListingStatus(s.listing_status ?? "unknown")
-    );
-  }
-  if (filters.classification) {
-    results = results.filter((s) => s.classification === filters.classification);
-  }
-  if (filters.zip.trim()) {
-    results = results.filter((s) => s.zip?.startsWith(filters.zip.trim()));
-  }
-  if (filters.city.trim()) {
-    const city = filters.city.trim().toLowerCase();
-    results = results.filter((s) => s.city.toLowerCase().includes(city));
-  }
-  if (filters.state.trim()) {
-    const state = filters.state.trim().toLowerCase();
-    results = results.filter((s) => s.state.toLowerCase() === state);
-  }
-  if (q) {
-    results = results.filter(
-      (s) =>
-        s.name.toLowerCase().includes(q) ||
-        s.address.toLowerCase().includes(q) ||
-        s.city.toLowerCase().includes(q) ||
-        (s.zip?.toLowerCase().includes(q) ?? false)
-    );
-  }
-
-  if (userLocation) {
-    results = results.map((station) => ({
-      ...station,
-      distance_miles: haversineMiles(
-        userLocation.lat,
-        userLocation.lng,
-        station.lat,
-        station.lng
-      ),
-    }));
-    if (nearbyOnly) {
-      results = results.filter(
-        (s) => (s.distance_miles ?? Infinity) <= NEARBY_RADIUS_MILES
-      );
-    }
-  }
-
-  return sortStationsForDisplay(results);
-}
+const sameRoute = (a: RouteEndpoints | null, b: RouteEndpoints) =>
+  a?.origin.lat === b.origin.lat &&
+  a?.origin.lng === b.origin.lng &&
+  a?.dest.lat === b.dest.lat &&
+  a?.dest.lng === b.dest.lng;
 
 export function HomeMapPage() {
   const searchParams = useSearchParams();
   const router = useRouter();
   const { verificationCount } = useProfile();
-  const [allStations, setAllStations] = useState<StationWithMeta[]>(ALL_DEMO_STATIONS);
+  const [allStations, setAllStations] = useState<StationWithMeta[]>([]);
   const [filters, setFilters] = useState<SearchFilters>(EMPTY_FILTERS);
+  const [place, setPlace] = useState<SearchPlace | null>(null);
   const [selectedStation, setSelectedStation] = useState<StationWithMeta | null>(
     null
   );
-  const [userLocation, setUserLocation] = useState<{
-    lat: number;
-    lng: number;
-  } | null>(null);
-  const [flyTo, setFlyTo] = useState<{ lat: number; lng: number } | null>(null);
-  const [routePolyline, setRoutePolyline] = useState<
-    { lat: number; lng: number }[] | null
-  >(null);
+  const [userLocation, setUserLocation] = useState<LatLng | null>(null);
+  const [flyTo, setFlyTo] = useState<LatLng | null>(null);
+  const [routePolyline, setRoutePolyline] = useState<LatLng[] | null>(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
-  const [dataSource, setDataSource] = useState<"demo" | "pure-gas" | "supabase">("demo");
+  const [dataSource, setDataSource] = useState<DataSource | null>(null);
   const [routeMode, setRouteMode] = useState(false);
   const [nearbyOnly, setNearbyOnly] = useState(false);
   const [hideInactive, setHideInactive] = useState(true);
   const [listOpen, setListOpen] = useState(false);
-  const [showAllMap, setShowAllMap] = useState(true);
-  const [fitMap, setFitMap] = useState(() => !getCachedMapViewport());
-  const [routeEndpoints, setRouteEndpoints] = useState<RouteEndpoints | null>(null);
-  const [shareCopied, setShareCopied] = useState(false);
-  const [routeSaved, setRouteSaved] = useState(false);
   const [cachedViewport] = useState<MapViewport | null>(() =>
     getCachedMapViewport()
   );
-  const mapMoveDebounceRef = useRef<ReturnType<typeof setTimeout> | null>(null);
-  const lastRegionalCenterRef = useRef<{ lat: number; lng: number } | null>(null);
-  // Monotonic token so the most recent load always wins (e.g. the initial
-  // nationwide load vs. the regional load fired once geolocation resolves).
+  const [fitMap, setFitMap] = useState(!cachedViewport);
+  const [routeEndpoints, setRouteEndpoints] = useState<RouteEndpoints | null>(null);
+  const [shareCopied, setShareCopied] = useState(false);
+  const [routeSaved, setRouteSaved] = useState(false);
+  // Monotonic token so only the most recent load may update the map.
   const loadSeqRef = useRef(0);
   const initialLoadDoneRef = useRef(false);
-  const REGIONAL_RELOAD_MILES = 35;
+  const loadedRouteRef = useRef<RouteEndpoints | null>(null);
+
+  /** Frames whatever is now shown, replacing any earlier jump to a place. */
+  const fitToResults = useCallback(() => {
+    setFlyTo(null);
+    setFitMap(true);
+  }, []);
 
   const handleViewportChange = useCallback((view: MapViewport) => {
     cacheMapViewport(view);
   }, []);
 
-  const mapInitialView =
-    !flyTo && !routeMode && cachedViewport
-      ? {
-          latitude: cachedViewport.lat,
-          longitude: cachedViewport.lng,
-          zoom: cachedViewport.zoom,
-        }
-      : undefined;
+  const handleMapSelect = useCallback((station: StationWithMeta) => {
+    setSelectedStation(station);
+    setListOpen(false);
+  }, []);
+
+  const mapInitialView = cachedViewport
+    ? {
+        latitude: cachedViewport.lat,
+        longitude: cachedViewport.lng,
+        zoom: cachedViewport.zoom,
+      }
+    : undefined;
 
   const syncRouteUrl = useCallback(
     (endpoints: RouteEndpoints) => {
-      const params = new URLSearchParams({
-        olat: String(endpoints.origin.lat),
-        olng: String(endpoints.origin.lng),
-        dlat: String(endpoints.dest.lat),
-        dlng: String(endpoints.dest.lng),
-      });
+      const url = new URL(buildRouteShareUrl(endpoints, window.location.origin));
       if (filters.classification) {
-        params.set("classification", filters.classification);
+        url.searchParams.set("classification", filters.classification);
       }
-      router.replace(`/?${params.toString()}`, { scroll: false });
+      router.replace(`/${url.search}`, { scroll: false });
     },
     [filters.classification, router]
   );
 
   const displayStations = useMemo(() => {
     if (routeMode) return allStations;
-    return applyClientFilters(
-      allStations,
+    return filterStations(allStations, {
       filters,
+      place,
+      userLocation,
       nearbyOnly,
       hideInactive,
-      userLocation
-    );
-  }, [allStations, filters, nearbyOnly, hideInactive, userLocation, routeMode]);
+    });
+  }, [allStations, filters, place, nearbyOnly, hideInactive, userLocation, routeMode]);
 
-  const loadStations = useCallback(
-    async (
-      location?: { lat: number; lng: number },
-      options?: { all?: boolean; fit?: boolean }
-    ) => {
-    const loadAll = options?.all ?? showAllMap;
-    const shouldFit = options?.fit ?? false;
+  /** Loads the full station list, showing the saved copy until it arrives. */
+  const loadStations = useCallback(async (options?: { fit?: boolean }) => {
     const seq = ++loadSeqRef.current;
     const isStale = () => seq !== loadSeqRef.current;
-
-    if (!navigator.onLine) {
-      const cached = getCachedStations();
-      if (cached?.stations?.length) {
-        setAllStations(cached.stations as StationWithMeta[]);
-        setDataSource("demo");
-        setError("Offline — showing cached stations");
-      }
-      setLoading(false);
-      return;
-    }
+    let settled = false;
 
     setLoading(true);
     setError(null);
 
-    const params = new URLSearchParams();
-    if (loadAll) {
-      params.set("all", "true");
-      params.set("limit", "20000");
-    } else if (location) {
-      params.set("lat", String(location.lat));
-      params.set("lng", String(location.lng));
-      params.set("radius", String(REGIONAL_RADIUS_MILES));
-      params.set("limit", "500");
-    } else {
-      params.set("all", "true");
-      params.set("limit", "20000");
-    }
+    const cachedPromise = getCachedStations().then((cached) => {
+      if (cached && !settled && !isStale()) {
+        setAllStations(cached.stations);
+        setDataSource("cache");
+      }
+      return cached;
+    });
 
     try {
-      const response = await fetch(`/api/stations?${params.toString()}`);
+      const response = await fetch("/api/stations?all=true&format=compact");
       const data = await response.json();
-
-      if (!response.ok) {
-        throw new Error(data.error ?? "Failed to load stations");
-      }
-
-      // A newer load started while this was in flight — discard stale results.
+      if (!response.ok) throw new Error(data.error ?? "Failed to load stations");
+      const stations = decodeStations(data.compact);
+      settled = true;
       if (isStale()) return;
 
-      const results = data.stations as StationWithMeta[];
-      if (results.length > 0) {
-        setAllStations(results);
-        setDataSource(
-          data.source === "pure-gas" || data.source === "supabase"
-            ? data.source
-            : isSupabaseConfigured()
-              ? "supabase"
-              : "pure-gas"
-        );
-        cacheStations({
-          stations: results,
-          cachedAt: Date.now(),
-          nationwide: loadAll,
-          center: loadAll ? undefined : location,
-        });
-        if (loadAll) {
-          setShowAllMap(true);
-        } else if (location && !loadAll) {
-          lastRegionalCenterRef.current = location;
-        }
-      } else {
-        setAllStations(ALL_DEMO_STATIONS);
-        setDataSource("demo");
-      }
-      if (shouldFit) setFitMap(true);
-    } catch (fetchError) {
+      setAllStations(stations);
+      setDataSource(data.source);
+      void cacheStations(stations);
+    } catch {
+      const cached = await cachedPromise;
       if (isStale()) return;
-      const cached = getCachedStations();
-      if (cached?.stations?.length) {
-        setAllStations(cached.stations as StationWithMeta[]);
-        setDataSource("demo");
-        setError("Network error — showing cached stations");
-      } else {
-        setAllStations(ALL_DEMO_STATIONS);
-        setDataSource("demo");
-        setError(
-          fetchError instanceof Error
-            ? fetchError.message
-            : "Using demo data — connect Supabase for live stations"
-        );
-      }
+      const reason = navigator.onLine
+        ? "Couldn't reach the station service."
+        : "You're offline.";
+      setError(
+        cached
+          ? `${reason} Showing stations saved ${relativeTime(
+              new Date(cached.savedAt).toISOString()
+            )}.`
+          : `${reason} No stations are saved on this device yet.`
+      );
     } finally {
-      if (!isStale()) setLoading(false);
+      if (!isStale()) {
+        setLoading(false);
+        if (options?.fit) fitToResults();
+      }
     }
-  },
-  [showAllMap]
-  );
+  }, [fitToResults]);
 
   useEffect(() => {
-    if (!fitMap) return;
+    if (!fitMap || allStations.length === 0) return;
     const timer = window.setTimeout(() => setFitMap(false), 2500);
     return () => window.clearTimeout(timer);
-  }, [fitMap]);
+  }, [fitMap, allStations]);
 
   useEffect(() => {
     const state = searchParams.get("state");
@@ -303,90 +199,88 @@ export function HomeMapPage() {
           : prev.classification,
     }));
     setNearbyOnly(false);
-    setFitMap(true);
-  }, [searchParams]);
+    fitToResults();
+  }, [searchParams, fitToResults]);
 
+  const showRoute = useCallback(
+    (
+      stations: StationWithMeta[],
+      route: LatLng[],
+      endpoints: RouteEndpoints,
+      source: DataSource
+    ) => {
+      ++loadSeqRef.current; // a list still loading must not replace the route
+      loadedRouteRef.current = endpoints;
+      setAllStations(stations);
+      setRoutePolyline(route);
+      setRouteMode(true);
+      setRouteEndpoints(endpoints);
+      setNearbyOnly(false);
+      setDataSource(source);
+      setError(null);
+      setLoading(false);
+      setListOpen(false);
+      setPlace(null);
+      setFilters((prev) => ({ ...prev, q: "", city: "", state: "" }));
+      fitToResults();
+    },
+    [fitToResults]
+  );
+
+  // A shared route link: load that route instead of the full list.
   useEffect(() => {
     const endpoints = parseRouteParams(searchParams);
-    if (!endpoints) return;
+    if (!endpoints || sameRoute(loadedRouteRef.current, endpoints)) return;
 
     let cancelled = false;
-    async function loadSharedRoute() {
+    async function loadSharedRoute(endpoints: RouteEndpoints) {
       setLoading(true);
-      try {
-        const params = new URLSearchParams({
-          origin_lat: String(endpoints!.origin.lat),
-          origin_lng: String(endpoints!.origin.lng),
-          dest_lat: String(endpoints!.dest.lat),
-          dest_lng: String(endpoints!.dest.lng),
-          corridor: "5",
-        });
-        const classification = searchParams.get("classification");
-        if (classification) params.set("classification", classification);
+      const params = new URLSearchParams({
+        origin_lat: String(endpoints.origin.lat),
+        origin_lng: String(endpoints.origin.lng),
+        dest_lat: String(endpoints.dest.lat),
+        dest_lng: String(endpoints.dest.lng),
+        corridor: "5",
+      });
+      const classification = searchParams.get("classification");
+      if (classification) params.set("classification", classification);
 
+      try {
         const response = await fetch(`/api/route/stations?${params.toString()}`);
         const data = await response.json();
-        if (!response.ok || cancelled) return;
-
-        setAllStations(data.stations as StationWithMeta[]);
-        setRoutePolyline(data.route);
-        setRouteMode(true);
-        setRouteEndpoints(endpoints);
-        setNearbyOnly(false);
-        setDataSource("supabase");
-        setFitMap(true);
-        setShowAllMap(false);
+        if (cancelled) return;
+        if (!response.ok) throw new Error(data.error);
+        showRoute(data.stations, data.route, endpoints, data.source);
       } catch {
-        // ignore — user can search manually
-      } finally {
-        if (!cancelled) setLoading(false);
+        if (cancelled) return;
+        initialLoadDoneRef.current = true;
+        await loadStations({ fit: true });
+        if (!cancelled) {
+          setError("That shared route couldn't be loaded. Showing all stations.");
+        }
       }
     }
 
-    loadSharedRoute();
+    void loadSharedRoute(endpoints);
     return () => {
       cancelled = true;
     };
-  }, [searchParams]);
+  }, [searchParams, loadStations, showRoute]);
 
   useEffect(() => {
     if (parseRouteParams(searchParams)) return;
     if (initialLoadDoneRef.current) return;
     initialLoadDoneRef.current = true;
+    void loadStations();
 
-    // Instant first paint: show the last cached stations immediately (real
-    // data, no spinner) while a fresh fetch happens in the background.
-    const cached = getCachedStations();
-    const hasCached = isNationwideCache(cached);
-    if (hasCached) {
-      setAllStations(cached.stations as StationWithMeta[]);
-      setDataSource(isSupabaseConfigured() ? "supabase" : "pure-gas");
-      setShowAllMap(true);
-      setLoading(false);
-    }
-
-    // Always load the full nationwide set so every pin is available at any zoom.
-    loadStations(undefined, {
-      all: true,
-      fit: !hasCached && !cachedViewport,
-    });
-
-    // Locate the user for distance sorting and the blue dot — do not replace the
-    // nationwide dataset with a small regional fetch.
-    if (navigator.geolocation) {
-      navigator.geolocation.getCurrentPosition(
-        (position) => {
-          const loc = {
-            lat: position.coords.latitude,
-            lng: position.coords.longitude,
-          };
-          setUserLocation(loc);
-        },
-        () => {},
-        { timeout: 8000, maximumAge: 120000 }
-      );
-    }
-  }, [cachedViewport, loadStations, searchParams]);
+    // Locate the user for distance sorting and the blue dot.
+    navigator.geolocation?.getCurrentPosition(
+      ({ coords }) =>
+        setUserLocation({ lat: coords.latitude, lng: coords.longitude }),
+      () => {},
+      { timeout: 8000, maximumAge: 120000 }
+    );
+  }, [loadStations, searchParams]);
 
   function handleUseLocation() {
     if (!navigator.geolocation) {
@@ -395,105 +289,62 @@ export function HomeMapPage() {
     }
 
     navigator.geolocation.getCurrentPosition(
-      (position) => {
-        const loc = {
-          lat: position.coords.latitude,
-          lng: position.coords.longitude,
-        };
+      ({ coords }) => {
+        const loc = { lat: coords.latitude, lng: coords.longitude };
         setUserLocation(loc);
+        setPlace(null);
+        setFilters((prev) => ({ ...prev, q: "", city: "", state: "" }));
         setFlyTo(loc);
         setNearbyOnly(true);
         setFitMap(false);
+        setError(null);
       },
       () => setError("Unable to access your location")
     );
   }
 
   function handleSelectLocation(suggestion: GeocodeSuggestion) {
-    const loc = { lat: suggestion.lat, lng: suggestion.lng };
-    setFlyTo(loc);
-    setFitMap(false);
-    setFilters({
-      ...filters,
-      q: suggestion.label,
-      city: suggestion.city ?? filters.city,
-      state: suggestion.state ?? filters.state,
-      zip: suggestion.zip ?? filters.zip,
-    });
-  }
-
-  function handleClassificationChange(
-    classification: SearchFilters["classification"]
-  ) {
-    setFilters({ ...filters, classification });
-    setFitMap(true);
-  }
-
-  function handleRouteResults(
-    results: StationWithMeta[],
-    route: { lat: number; lng: number }[],
-    endpoints: RouteEndpoints
-  ) {
-    setAllStations(results);
-    setRoutePolyline(route);
-    setRouteMode(true);
-    setRouteEndpoints(endpoints);
+    const { lat, lng, label } = suggestion;
+    setPlace({ lat, lng, label });
+    // The place decides the area, so text filters would only hide its results.
+    setFilters({ ...filters, q: label, city: "", state: "" });
     setNearbyOnly(false);
-    setDataSource("supabase");
-    setFitMap(true);
-    setFlyTo(null);
-    setListOpen(false);
-    setShowAllMap(false);
-    syncRouteUrl(endpoints);
+    setFlyTo({ lat, lng });
+    setFitMap(false);
+  }
+
+  function handleFiltersChange(next: SearchFilters) {
+    if (next.q !== filters.q) setPlace(null);
+    setFilters(next);
+    fitToResults();
   }
 
   function clearRoute() {
+    if (!routeMode) return;
+    initialLoadDoneRef.current = true;
+    loadedRouteRef.current = null;
     setRoutePolyline(null);
     setRouteMode(false);
     setRouteEndpoints(null);
     router.replace("/", { scroll: false });
-    setShowAllMap(true);
-    loadStations(undefined, { all: true, fit: true });
+    void loadStations({ fit: true });
   }
 
   function clearFilters() {
     setFilters(EMPTY_FILTERS);
+    setPlace(null);
     setNearbyOnly(false);
-    setFitMap(true);
+    fitToResults();
   }
 
   const hasActiveFilters =
     Boolean(
-      filters.q ||
-        filters.zip ||
-        filters.city ||
-        filters.state ||
-        filters.classification
+      filters.q || filters.city || filters.state || filters.classification
     ) || nearbyOnly;
-
-  function handleMapMoveEnd(center: { lat: number; lng: number }) {
-    if (routeMode || showAllMap) return;
-
-    const last = lastRegionalCenterRef.current;
-    if (
-      last &&
-      haversineMiles(last.lat, last.lng, center.lat, center.lng) <
-        REGIONAL_RELOAD_MILES
-    ) {
-      return;
-    }
-
-    if (mapMoveDebounceRef.current) {
-      clearTimeout(mapMoveDebounceRef.current);
-    }
-    mapMoveDebounceRef.current = setTimeout(() => {
-      loadStations(center, { all: false, fit: false });
-    }, 800);
-  }
 
   async function copyRouteLink() {
     if (!routeEndpoints) return;
-    const url = buildRouteShareUrl(routeEndpoints);
+    const url = buildRouteShareUrl(routeEndpoints, window.location.origin);
     try {
       await navigator.clipboard.writeText(url);
       setShareCopied(true);
@@ -505,26 +356,23 @@ export function HomeMapPage() {
 
   function saveCurrentRoute() {
     if (!routeEndpoints) return;
-    saveRoute(routeEndpoints, "Saved route");
+    saveRoute(routeEndpoints, routeEndpoints.label ?? "Saved route");
     setRouteSaved(true);
     setTimeout(() => setRouteSaved(false), 2000);
   }
 
-  function loadAllNationwide() {
-    setShowAllMap(true);
-    lastRegionalCenterRef.current = null;
-    loadStations(undefined, { all: true, fit: true });
-  }
-
   const listTitle = routeMode
     ? "Stations along route"
-    : nearbyOnly
-      ? `Within ${NEARBY_RADIUS_MILES} miles`
-      : "All E0 stations";
+    : place
+      ? `Within ${NEARBY_RADIUS_MILES} miles of ${place.label.split(",")[0]}`
+      : nearbyOnly
+        ? `Within ${NEARBY_RADIUS_MILES} miles`
+        : "All E0 stations";
 
   return (
     <div className="relative h-[calc(100dvh-3.5rem)] min-h-0 w-full">
-      <div className="absolute inset-0">
+      {/* isolate: keeps Leaflet's z-index 1000 controls below the panels */}
+      <div className="absolute inset-0 isolate">
         <MapView
           stations={displayStations}
           selectedId={selectedStation?.id ?? null}
@@ -533,11 +381,7 @@ export function HomeMapPage() {
           fitToStations={fitMap}
           flyTo={flyTo}
           initialViewState={mapInitialView}
-          onSelectStation={(station) => {
-            setSelectedStation(station);
-            setListOpen(false);
-          }}
-          onMoveEnd={handleMapMoveEnd}
+          onSelectStation={handleMapSelect}
           onViewportChange={handleViewportChange}
         />
       </div>
@@ -546,25 +390,28 @@ export function HomeMapPage() {
         <div className="pointer-events-auto space-y-2">
           <SearchBar
             filters={filters}
-            onChange={(next) => {
-              setFilters(next);
-              setFitMap(true);
-            }}
-            onSearch={() => setFitMap(true)}
+            onChange={handleFiltersChange}
+            onSearch={fitToResults}
             onUseLocation={handleUseLocation}
             onSelectLocation={handleSelectLocation}
+            matchCount={displayStations.length}
             loading={loading}
             classificationChips={
               <ClassificationFilterChips
                 value={filters.classification}
-                onChange={handleClassificationChange}
+                onChange={(classification) =>
+                  handleFiltersChange({ ...filters, classification })
+                }
               />
             }
             routeSearch={
               <RouteSearchPanel
                 classification={filters.classification}
                 loading={loading}
-                onResults={handleRouteResults}
+                onResults={(stations, route, endpoints, source) => {
+                  showRoute(stations, route, endpoints, source as DataSource);
+                  syncRouteUrl(endpoints);
+                }}
                 onClear={clearRoute}
               />
             }
@@ -600,21 +447,17 @@ export function HomeMapPage() {
       <div className="absolute bottom-4 right-3 z-20 flex flex-col items-end gap-2 safe-bottom">
         {!routeMode && (
           <div className="flex flex-col gap-1.5 rounded-2xl bg-white/95 p-1.5 shadow-lg ring-1 ring-zinc-200 backdrop-blur-sm">
-            {!showAllMap && (
-              <button
-                type="button"
-                onClick={loadAllNationwide}
-                className="rounded-xl px-3 py-2 text-sm font-medium text-zinc-800 hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600"
-              >
-                Load all stations
-              </button>
-            )}
             <button
               type="button"
               aria-pressed={nearbyOnly}
               onClick={() => {
+                if (!nearbyOnly && !userLocation) {
+                  handleUseLocation();
+                  return;
+                }
                 setNearbyOnly((v) => !v);
-                setFitMap(true);
+                setPlace(null);
+                fitToResults();
               }}
               className={`rounded-xl px-3 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 ${
                 nearbyOnly
@@ -629,7 +472,7 @@ export function HomeMapPage() {
               aria-pressed={!hideInactive}
               onClick={() => {
                 setHideInactive((v) => !v);
-                setFitMap(true);
+                fitToResults();
               }}
               className={`rounded-xl px-3 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 ${
                 hideInactive
@@ -637,14 +480,11 @@ export function HomeMapPage() {
                   : "bg-zinc-700 text-white hover:bg-zinc-800"
               }`}
             >
-              {hideInactive ? "Show out of business" : "Hiding out of business"}
+              {hideInactive ? "Show out of business" : "Hide out of business"}
             </button>
             <button
               type="button"
-              onClick={() => {
-                setFitMap(true);
-                setFlyTo(null);
-              }}
+              onClick={fitToResults}
               className="rounded-xl px-3 py-2 text-sm font-medium text-zinc-800 hover:bg-zinc-100 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600"
             >
               Fit all pins
@@ -657,23 +497,23 @@ export function HomeMapPage() {
           className="inline-flex min-h-[44px] items-center gap-1.5 rounded-full bg-sky-600 px-5 py-2.5 text-sm font-semibold text-white shadow-lg hover:bg-sky-700 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600"
         >
           <span aria-hidden="true">☰</span>
-          List ({displayStations.length})
+          List ({displayStations.length.toLocaleString()})
         </button>
       </div>
 
       {dataSource === "demo" && (
         <div className="absolute left-3 top-[11.5rem] z-10 rounded-full bg-amber-100 px-3 py-1 text-xs font-medium text-amber-900 shadow-sm">
-          Demo data — {ALL_DEMO_STATIONS.length} stations
+          Sample data: {allStations.length} stations
         </div>
       )}
 
-      {dataSource === "supabase" && (
+      {dataSource === "supabase" && !routeMode && (
         <div className="absolute left-3 top-[11.5rem] z-10 rounded-full bg-emerald-100 px-3 py-1 text-xs font-medium text-emerald-900 shadow-sm">
           {allStations.length.toLocaleString()} live stations
         </div>
       )}
 
-      {dataSource === "pure-gas" && (
+      {dataSource === "pure-gas" && !routeMode && (
         <div className="absolute left-3 top-[11.5rem] z-10 max-w-xs rounded-xl bg-white/95 px-3 py-1.5 text-xs text-zinc-700 shadow-sm ring-1 ring-zinc-200">
           {allStations.length.toLocaleString()} stations from{" "}
           <a
@@ -693,11 +533,20 @@ export function HomeMapPage() {
           role="alert"
         >
           {error}
+          {!routeMode && (
+            <button
+              type="button"
+              onClick={() => void loadStations()}
+              className="ml-2 font-semibold underline"
+            >
+              Try again
+            </button>
+          )}
         </div>
       )}
 
       {routeMode && (
-        <div className="absolute inset-x-0 top-28 z-10 flex justify-center gap-2 px-3 pointer-events-none">
+        <div className="absolute inset-x-0 top-[11.5rem] z-10 flex justify-center gap-2 px-3 pointer-events-none">
           <button
             type="button"
             onClick={clearRoute}
@@ -740,7 +589,9 @@ export function HomeMapPage() {
       <StationBottomSheet
         station={selectedStation}
         onClose={() => setSelectedStation(null)}
-        onVerified={() => loadStations(undefined, { all: true, fit: false })}
+        onVerified={() => {
+          if (!routeMode) void loadStations();
+        }}
       />
     </div>
   );

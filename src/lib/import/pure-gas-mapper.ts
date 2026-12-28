@@ -1,4 +1,4 @@
-import type { StationClassification, StationHours } from "@/lib/types/station";
+import type { StationClassification } from "@/lib/types/station";
 import { inferClassification } from "@/lib/import/classification";
 
 const CANADIAN_CODES = new Set([
@@ -16,6 +16,10 @@ const CANADIAN_CODES = new Set([
   "YT",
 ]);
 
+/**
+ * Columns the import owns. Premium status and hours are set in the app, and an
+ * upsert overwrites every column it is given, so they must stay out of here.
+ */
 export interface PureGasImportRow {
   name: string;
   address: string;
@@ -29,9 +33,6 @@ export interface PureGasImportRow {
   fuel_type: string;
   ethanol_percent: number;
   phone: string | null;
-  hours: StationHours | null;
-  is_premium: boolean;
-  is_sponsored: boolean;
   external_id: string;
   source: "pure-gas.org";
   source_url: "https://www.pure-gas.org/";
@@ -73,9 +74,6 @@ export function mapPureGasRow(raw: Record<string, unknown>): PureGasImportRow | 
     fuel_type: `E0 Gasoline (${octanes})`,
     ethanol_percent: 0,
     phone: ((raw.phone as string) ?? "").trim() || null,
-    hours: null,
-    is_premium: false,
-    is_sponsored: false,
     external_id: String(raw.id),
     source: "pure-gas.org",
     source_url: "https://www.pure-gas.org/",

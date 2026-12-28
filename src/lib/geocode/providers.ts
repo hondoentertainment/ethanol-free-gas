@@ -26,6 +26,7 @@ export async function geocodeWithMapbox(
 
   const response = await fetch(url.toString(), {
     next: { revalidate: 3600 },
+    signal: AbortSignal.timeout(6000),
   });
   if (!response.ok) throw new Error("Mapbox geocoding failed");
 
@@ -73,6 +74,7 @@ export async function geocodeWithNominatim(q: string): Promise<GeocodeSuggestion
   const response = await fetch(url.toString(), {
     headers: { "User-Agent": NOMINATIM_UA },
     next: { revalidate: 3600 },
+    signal: AbortSignal.timeout(6000),
   });
   if (!response.ok) throw new Error("Nominatim geocoding failed");
 
@@ -80,7 +82,7 @@ export async function geocodeWithNominatim(q: string): Promise<GeocodeSuggestion
     place_id: number;
     display_name: string;
     lat: string;
-    lng: string;
+    lon: string;
     type?: string;
     address?: {
       city?: string;
@@ -95,7 +97,7 @@ export async function geocodeWithNominatim(q: string): Promise<GeocodeSuggestion
     id: String(item.place_id),
     label: item.display_name,
     lat: Number(item.lat),
-    lng: Number(item.lng),
+    lng: Number(item.lon),
     city: item.address?.city ?? item.address?.town ?? item.address?.village,
     state: item.address?.state,
     zip: item.address?.postcode,

@@ -2,6 +2,7 @@ import { getStationDetail } from "@/lib/data/station-detail";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 import type { StationClassification } from "@/lib/types/station";
+import { readJsonBody } from "@/lib/utils/params";
 import { NextRequest, NextResponse } from "next/server";
 
 export async function GET(
@@ -37,7 +38,10 @@ export async function PATCH(
   context: { params: Promise<{ id: string }> }
 ) {
   const { id } = await context.params;
-  const body = await request.json();
+  const body = await readJsonBody(request);
+  if (!body) {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
 
   if (!isSupabaseConfigured()) {
     return NextResponse.json(
@@ -92,7 +96,7 @@ export async function PATCH(
   if (typeof body.zip === "string") {
     updates.zip = body.zip.trim() || null;
   }
-  if (["car", "boat", "dual"].includes(body.classification)) {
+  if (["car", "boat", "dual"].includes(body.classification as string)) {
     updates.classification = body.classification as StationClassification;
   }
   if (typeof body.fuel_type === "string" && body.fuel_type.trim()) {

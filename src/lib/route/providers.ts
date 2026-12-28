@@ -12,7 +12,10 @@ export async function fetchRouteWithMapbox(
   url.searchParams.set("geometries", "geojson");
   url.searchParams.set("overview", "full");
 
-  const response = await fetch(url.toString(), { next: { revalidate: 300 } });
+  const response = await fetch(url.toString(), {
+    next: { revalidate: 300 },
+    signal: AbortSignal.timeout(12000),
+  });
   if (!response.ok) throw new Error("Failed to fetch route from Mapbox");
 
   const data = (await response.json()) as {
@@ -35,7 +38,10 @@ export async function fetchRouteWithOsrm(
   url.searchParams.set("overview", "full");
   url.searchParams.set("geometries", "geojson");
 
-  const response = await fetch(url.toString(), { next: { revalidate: 300 } });
+  const response = await fetch(url.toString(), {
+    next: { revalidate: 300 },
+    signal: AbortSignal.timeout(12000),
+  });
   if (!response.ok) throw new Error("Failed to fetch route from OSRM");
 
   const data = (await response.json()) as {

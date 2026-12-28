@@ -1,13 +1,18 @@
 import { dispatchFuelAlerts } from "@/lib/alerts/dispatch";
 import {
   parseClassificationFromRequest,
-  queryStations,
+  queryStationsWithSource,
 } from "@/lib/data/query-stations";
-import { isPureGasDataAvailable } from "@/lib/data/pure-gas";
+import { encodeStations } from "@/lib/data/compact-stations";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 import { enforceRateLimit } from "@/lib/security/rate-limit";
 import type { StationClassification } from "@/lib/types/station";
+import {
+  clampedNumber,
+  parseCoordinate,
+  readJsonBody,
+} from "@/lib/utils/params";
 import { NextRequest, NextResponse } from "next/server";
 
 export async function GET(request: NextRequest) {
@@ -22,31 +27,27 @@ export async function GET(request: NextRequest) {
 
   const latParam = searchParams.get("lat");
   const lngParam = searchParams.get("lng");
-  const lat = latParam ? Number(latParam) : null;
-  const lng = lngParam ? Number(lngParam) : null;
-  const radius = Math.min(
-    Math.max(Number(searchParams.get("radius") ?? 25), 1),
-    100
-  );
+  const lat = parseCoordinate(latParam, "lat");
+  const lng = parseCoordinate(lngParam, "lng");
+  const radius = clampedNumber(searchParams.get("radius"), 25, 1, 100);
   const showAll = searchParams.get("all") === "true";
   const limit = showAll
-    ? Math.min(Math.max(Number(searchParams.get("limit") ?? 20000), 1), 20000)
-    : Math.min(Math.max(Number(searchParams.get("limit") ?? 50), 1), 200);
+    ? clampedNumber(searchParams.get("limit"), 20000, 1, 20000)
+    : clampedNumber(searchParams.get("limit"), 50, 1, 200);
 
   if (
-    (latParam && Number.isNaN(lat)) ||
-    (lngParam && Number.isNaN(lng)) ||
-    (lat != null && lng == null) ||
-    (lng != null && lat == null)
+    (latParam && lat == null) ||
+    (lngParam && lng == null) ||
+    (lat == null) !== (lng == null)
   ) {
     return NextResponse.json(
-      { error: "lat and lng must be valid numbers when provided" },
+      { error: "lat and lng must be provided together as valid coordinates" },
       { status: 400 }
     );
   }
 
   try {
-    const stations = await queryStations({
+    const { stations, source } = await queryStationsWithSource({
       q: searchParams.get("q")?.trim(),
       zip: searchParams.get("zip")?.trim(),
       city: searchParams.get("city")?.trim(),
@@ -63,13 +64,11 @@ export async function GET(request: NextRequest) {
 
     return NextResponse.json(
       {
-        stations,
+        ...(searchParams.get("format") === "compact"
+          ? { compact: encodeStations(stations) }
+          : { stations }),
         count: stations.length,
-        source: isSupabaseConfigured()
-          ? "supabase"
-          : isPureGasDataAvailable()
-            ? "pure-gas"
-            : "demo",
+        source,
       },
       {
         headers: {
@@ -77,7 +76,8 @@ export async function GET(request: NextRequest) {
           // multi-user loads instantly while revalidating in the background.
           // The nationwide "all" dataset only changes on the weekly import, so
           // it can be cached far more aggressively than location/search queries.
-          "Cache-Control": showAll
+          // A fallback response must not outlive the outage that caused it.
+          "Cache-Control": showAll && !(isSupabaseConfigured() && source !== "supabase")
             ? "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400"
             : "public, max-age=30, s-maxage=60, stale-while-revalidate=300",
         },
@@ -102,7 +102,10 @@ export async function POST(request: NextRequest) {
   });
   if (limited) return limited;
 
-  const body = await request.json();
+  const body = await readJsonBody(request);
+  if (!body) {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
 
   const name = (body.name as string | undefined)?.trim();
   const address = (body.address as string | undefined)?.trim();
@@ -110,8 +113,8 @@ export async function POST(request: NextRequest) {
   const state = (body.state as string | undefined)?.trim();
   const zip = (body.zip as string | undefined)?.trim() || null;
   const country = (body.country as string | undefined)?.trim() || "US";
-  const lat = Number(body.lat);
-  const lng = Number(body.lng);
+  const lat = parseCoordinate(body.lat, "lat");
+  const lng = parseCoordinate(body.lng, "lng");
   const classification = body.classification as StationClassification;
   const fuelType = (body.fuel_type as string | undefined)?.trim() || "E0 Gasoline";
   const ethanolPercent = Number(body.ethanol_percent ?? 0);
@@ -122,8 +125,8 @@ export async function POST(request: NextRequest) {
     !address ||
     !city ||
     !state ||
-    Number.isNaN(lat) ||
-    Number.isNaN(lng) ||
+    lat == null ||
+    lng == null ||
     !["car", "boat", "dual"].includes(classification)
   ) {
     return NextResponse.json(

@@ -1,7 +1,6 @@
 import { readFileSync, existsSync } from "fs";
 import { join } from "path";
 import type { StationWithMeta } from "@/lib/types/station";
-import { haversineMiles } from "@/lib/utils/geo";
 import { getVerificationLabel } from "@/lib/utils/verification";
 
 export interface PureGasDataset {
@@ -13,7 +12,6 @@ export interface PureGasDataset {
 }
 
 export interface PureGasStationRow {
-  id: string;
   pure_gas_id: string;
   name: string;
   address: string;
@@ -30,7 +28,6 @@ export interface PureGasStationRow {
   hours: null;
   is_premium: boolean;
   is_sponsored: boolean;
-  submitted_by: null;
   source: string;
   source_url: string;
   notes: string | null;
@@ -60,60 +57,50 @@ export function loadPureGasDataset(): PureGasDataset | null {
   }
 }
 
-export function pureGasRowsToStations(
-  rows: PureGasStationRow[],
-  center?: { lat: number; lng: number }
-): StationWithMeta[] {
-  const now = new Date().toISOString();
+/** Prefix for bundled station ids, so they never collide with database UUIDs. */
+export const PURE_GAS_ID_PREFIX = "pg-";
 
-  return rows.map((row) => {
-    const station: StationWithMeta = {
-      id: row.id,
-      name: row.name,
-      address: row.address,
-      city: row.city,
-      state: row.state,
-      zip: row.zip,
-      country: row.country,
-      lat: row.lat,
-      lng: row.lng,
-      classification: row.classification,
-      fuel_type: row.fuel_type,
-      ethanol_percent: row.ethanol_percent,
-      phone: row.phone,
-      hours: null,
-      is_premium: row.is_premium,
-      is_sponsored: row.is_sponsored,
-      submitted_by: null,
-      created_at: now,
-      updated_at: now,
-      last_verification: null,
-      latest_report: null,
-      listing_status: "unknown",
-      verification_label: getVerificationLabel(null),
-    };
+let cachedStations: StationWithMeta[] | null = null;
+let stationsById: Map<string, StationWithMeta> | null = null;
 
-    if (center) {
-      station.distance_miles = haversineMiles(
-        center.lat,
-        center.lng,
-        row.lat,
-        row.lng
-      );
-    }
-
-    return station;
-  });
-}
-
-export function getAllPureGasStations(
-  center?: { lat: number; lng: number }
-): StationWithMeta[] {
+export function getAllPureGasStations(): StationWithMeta[] {
+  if (cachedStations) return cachedStations;
   const dataset = loadPureGasDataset();
   if (!dataset) return [];
-  return pureGasRowsToStations(dataset.stations, center);
+
+  cachedStations = dataset.stations.map((row) => ({
+    id: `${PURE_GAS_ID_PREFIX}${row.pure_gas_id}`,
+    name: row.name,
+    address: row.address,
+    city: row.city,
+    state: row.state,
+    zip: row.zip,
+    country: row.country,
+    lat: row.lat,
+    lng: row.lng,
+    classification: row.classification,
+    fuel_type: row.fuel_type,
+    ethanol_percent: row.ethanol_percent,
+    phone: row.phone,
+    hours: null,
+    is_premium: row.is_premium,
+    is_sponsored: row.is_sponsored,
+    submitted_by: null,
+    created_at: dataset.imported_at,
+    updated_at: dataset.imported_at,
+    last_verification: null,
+    latest_report: null,
+    listing_status: "unknown",
+    verification_label: getVerificationLabel(null),
+  }));
+  return cachedStations;
 }
 
-export function getPureGasAttribution(): string | null {
-  return loadPureGasDataset()?.attribution ?? null;
+export function findPureGasStation(id: string): StationWithMeta | null {
+  stationsById ??= new Map(getAllPureGasStations().map((s) => [s.id, s]));
+  return stationsById.get(id) ?? null;
+}
+
+export function getPureGasImportedAt(): string | null {
+  return loadPureGasDataset()?.imported_at ?? null;
 }

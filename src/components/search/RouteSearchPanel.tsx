@@ -14,13 +14,16 @@ interface RouteSearchPanelProps {
   onResults: (
     stations: StationWithMeta[],
     route: { lat: number; lng: number }[],
-    endpoints: RouteEndpoints
+    endpoints: RouteEndpoints,
+    source: string
   ) => void;
   onClear: () => void;
   onLoadSavedRoute?: (endpoints: RouteEndpoints) => void;
   classification: StationClassification | "";
   loading?: boolean;
 }
+
+const shortName = (label: string) => label.split(",")[0].trim();
 
 export function RouteSearchPanel({
   onResults,
@@ -70,7 +73,8 @@ export function RouteSearchPanel({
       onResults(
         data.stations as StationWithMeta[],
         data.route,
-        endpoints
+        endpoints,
+        data.source
       );
       setOpen(false);
     } catch (err) {
@@ -96,6 +100,7 @@ export function RouteSearchPanel({
       await fetchRouteForEndpoints({
         origin: { lat: from.lat, lng: from.lng },
         dest: { lat: to.lat, lng: to.lng },
+        label: `${shortName(from.label)} → ${shortName(to.label)}`,
       });
     } catch (err) {
       setError(err instanceof Error ? err.message : "Route search failed");
@@ -159,6 +164,7 @@ export function RouteSearchPanel({
             setOriginCoords(null);
           }}
           placeholder="Origin (city or address)"
+          aria-label="Origin"
           className="rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm outline-none ring-sky-500 focus:ring-2"
         />
         <input
@@ -169,6 +175,7 @@ export function RouteSearchPanel({
             setDestCoords(null);
           }}
           placeholder="Destination"
+          aria-label="Destination"
           className="rounded-lg border border-zinc-200 bg-white px-3 py-2 text-sm outline-none ring-sky-500 focus:ring-2"
         />
       </div>
