@@ -122,9 +122,8 @@ export function toSupabaseRow(station) {
     fuel_type: station.fuel_type || "E0 Gasoline",
     ethanol_percent: station.ethanol_percent ?? 0,
     phone: station.phone ?? null,
-    hours: station.hours ?? null,
-    is_premium: station.is_premium ?? false,
-    is_sponsored: station.is_sponsored ?? false,
+    // Premium status and hours are set in the app; including them here would
+    // reset them on every import.
     external_id: station.pure_gas_id ?? station.external_id ?? null,
     source: station.source ?? "pure-gas.org",
     source_url: station.source_url ?? "https://www.pure-gas.org/",

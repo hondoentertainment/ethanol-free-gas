@@ -5,7 +5,7 @@ import dynamic from "next/dynamic";
 import type { MapRef } from "react-map-gl/mapbox";
 import type { GeoJSONSource, MapLayerMouseEvent } from "mapbox-gl";
 import "mapbox-gl/dist/mapbox-gl.css";
-import Map, { Layer, NavigationControl, Source } from "react-map-gl/mapbox";
+import Map, { Layer, Marker, NavigationControl, Source } from "react-map-gl/mapbox";
 import type { StationWithMeta } from "@/lib/types/station";
 import { boundsFromPoints } from "@/lib/utils/geo";
 import { STATION_COLORS } from "@/lib/map/colors";
@@ -31,7 +31,6 @@ interface MapViewProps {
   flyTo?: { lat: number; lng: number } | null;
   initialViewState?: { latitude: number; longitude: number; zoom: number };
   onSelectStation: (station: StationWithMeta) => void;
-  onMoveEnd?: (center: { lat: number; lng: number }) => void;
   onViewportChange?: (view: { lat: number; lng: number; zoom: number }) => void;
 }
 
@@ -65,7 +64,6 @@ export function MapView({
   flyTo,
   initialViewState,
   onSelectStation,
-  onMoveEnd,
   onViewportChange,
 }: MapViewProps) {
   const mapRef = useRef<MapRef>(null);
@@ -89,14 +87,16 @@ export function MapView({
 
   const fitMapToStations = useCallback(() => {
     const map = mapRef.current?.getMap();
-    if (!map || stations.length === 0) {
+    // A route is framed even when no stations are along it.
+    const bounds = boundsFromPoints(
+      routePolyline?.length ? routePolyline : stations
+    );
+    if (!map || !bounds) {
       pendingFitRef.current = true;
       return;
     }
 
     pendingFitRef.current = false;
-    const bounds = boundsFromPoints(stations);
-    if (!bounds) return;
 
     suppressMoveEndRef.current = true;
     map.fitBounds(
@@ -109,7 +109,7 @@ export function MapView({
     window.setTimeout(() => {
       suppressMoveEndRef.current = false;
     }, 1200);
-  }, [stations]);
+  }, [stations, routePolyline]);
 
   const handleMapLoad = useCallback(() => {
     if (pendingFitRef.current || fitToStations) {
@@ -175,7 +175,6 @@ export function MapView({
         flyTo={flyTo}
         initialViewState={initialViewState}
         onSelectStation={onSelectStation}
-        onMoveEnd={onMoveEnd}
         onViewportChange={onViewportChange}
       />
     );
@@ -194,10 +193,6 @@ export function MapView({
       }
       onMoveEnd={(event) => {
         if (suppressMoveEndRef.current) return;
-        onMoveEnd?.({
-          lat: event.viewState.latitude,
-          lng: event.viewState.longitude,
-        });
         onViewportChange?.({
           lat: event.viewState.latitude,
           lng: event.viewState.longitude,
@@ -214,7 +209,17 @@ export function MapView({
       mapStyle="mapbox://styles/mapbox/streets-v12"
       attributionControl={false}
     >
-      <NavigationControl position="bottom-right" />
+      <NavigationControl position="top-right" />
+
+      {userLocation && (
+        <Marker latitude={userLocation.lat} longitude={userLocation.lng}>
+          <span
+            role="img"
+            aria-label="Your location"
+            className="block h-4 w-4 rounded-full border-2 border-white bg-blue-500 shadow"
+          />
+        </Marker>
+      )}
 
       {routeGeoJson && (
         <Source id="route" type="geojson" data={routeGeoJson}>

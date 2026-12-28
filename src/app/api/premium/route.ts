@@ -1,10 +1,14 @@
 import { notifyAdminPremiumInquiry } from "@/lib/email/send";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
+import { readJsonBody } from "@/lib/utils/params";
 import { NextRequest, NextResponse } from "next/server";
 
 export async function POST(request: NextRequest) {
-  const body = await request.json();
+  const body = await readJsonBody(request);
+  if (!body) {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
   const businessName = (body.business_name as string | undefined)?.trim();
   const contactEmail = (body.contact_email as string | undefined)?.trim();
   const stationName = (body.station_name as string | undefined)?.trim() || null;

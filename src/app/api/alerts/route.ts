@@ -1,6 +1,7 @@
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 import type { AlertType } from "@/lib/types/alerts";
+import { parseCoordinate, readJsonBody } from "@/lib/utils/params";
 import { NextRequest, NextResponse } from "next/server";
 
 const VALID_TYPES: AlertType[] = ["new_station", "unavailable", "available"];
@@ -46,9 +47,12 @@ export async function POST(request: NextRequest) {
     );
   }
 
-  const body = await request.json();
-  const lat = Number(body.lat);
-  const lng = Number(body.lng);
+  const body = await readJsonBody(request);
+  if (!body) {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
+  const lat = parseCoordinate(body.lat, "lat");
+  const lng = parseCoordinate(body.lng, "lng");
   const radiusMiles = Math.min(
     Math.max(Number(body.radius_miles ?? 25), 5),
     100
@@ -57,7 +61,7 @@ export async function POST(request: NextRequest) {
     (t) => VALID_TYPES.includes(t)
   ) ?? VALID_TYPES;
 
-  if (Number.isNaN(lat) || Number.isNaN(lng)) {
+  if (lat == null || lng == null) {
     return NextResponse.json(
       { error: "lat and lng are required" },
       { status: 400 }

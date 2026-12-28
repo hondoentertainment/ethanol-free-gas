@@ -74,6 +74,8 @@ export interface StationWithMeta extends Station {
   verification_stale?: boolean;
   distance_miles?: number;
   distance_from_route_miles?: number;
+  /** Miles from the route origin to the point nearest this station. */
+  route_mile?: number;
 }
 
 export interface StationsListResponse {

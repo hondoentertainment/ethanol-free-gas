@@ -3,7 +3,7 @@ import {
   mapPureGasRow,
   type PureGasImportRow,
 } from "@/lib/import/pure-gas-mapper";
-import type { StationClassification, StationHours } from "@/lib/types/station";
+import type { StationClassification } from "@/lib/types/station";
 
 const GRAPHQL_URL = "https://www.pure-gas.org/graphql";
 const BATCH_SIZE = 200;
@@ -27,7 +27,6 @@ type ExistingRow = {
   id: string;
   external_id: string;
   classification: StationClassification;
-  hours: StationHours | null;
   submitted_by: string | null;
 };
 
@@ -41,7 +40,7 @@ async function loadExistingByExternalId(
 
   const { data: existing } = await supabase
     .from("stations")
-    .select("id, external_id, classification, hours, submitted_by")
+    .select("id, external_id, classification, submitted_by")
     .eq("source", SOURCE)
     .in("external_id", externalIds);
 
@@ -81,9 +80,6 @@ function mergeImportRow(
 
   if (existing.hasVerifications) {
     merged.classification = existing.classification;
-  }
-  if (existing.hours != null) {
-    merged.hours = existing.hours;
   }
 
   return merged;
@@ -150,7 +146,6 @@ export async function runChunkedPureGasImport(stateCodes?: string[]) {
             ) {
               preserved++;
             }
-            if (existing.hours != null) preserved++;
 
             return merged;
           })
@@ -161,7 +156,8 @@ export async function runChunkedPureGasImport(stateCodes?: string[]) {
         const { error } = await supabase
           .from("stations")
           .upsert(batch, { onConflict: "source,external_id" });
-        if (!error) upserted += batch.length;
+        if (error) throw new Error(`Import of ${code} failed: ${error.message}`);
+        upserted += batch.length;
       }
       processed++;
     }
@@ -174,7 +170,7 @@ export async function runChunkedPureGasImport(stateCodes?: string[]) {
         stations_upserted: upserted,
         states_processed: processed,
       })
-      .eq("id", run!.id);
+      .eq("id", run?.id);
 
     return { upserted, preserved, states_processed: processed };
   } catch (error) {
@@ -187,7 +183,7 @@ export async function runChunkedPureGasImport(stateCodes?: string[]) {
         stations_upserted: upserted,
         states_processed: processed,
       })
-      .eq("id", run!.id);
+      .eq("id", run?.id);
     throw error;
   }
 }

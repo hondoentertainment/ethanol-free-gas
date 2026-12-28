@@ -2,6 +2,8 @@ import {
   geocodeWithMapbox,
   geocodeWithNominatim,
 } from "@/lib/geocode/providers";
+import { searchLocalPlaces } from "@/lib/geocode/local";
+import { reportError } from "@/lib/observability/report";
 import { enforceRateLimit } from "@/lib/security/rate-limit";
 import { NextRequest, NextResponse } from "next/server";
 
@@ -20,27 +22,28 @@ export async function GET(request: NextRequest) {
   }
 
   const token = process.env.NEXT_PUBLIC_MAPBOX_TOKEN;
+  const providers = [
+    ...(token ? [() => geocodeWithMapbox(q, token)] : []),
+    () => geocodeWithNominatim(q),
+  ];
 
-  try {
-    const suggestions = token
-      ? await geocodeWithMapbox(q, token)
-      : await geocodeWithNominatim(q);
-    return NextResponse.json({ suggestions });
-  } catch {
-    if (token) {
-      try {
-        const suggestions = await geocodeWithNominatim(q);
-        return NextResponse.json({ suggestions });
-      } catch {
-        return NextResponse.json(
-          { error: "Geocoding request failed", suggestions: [] },
-          { status: 502 }
-        );
-      }
+  let answered = false;
+  for (const geocode of providers) {
+    try {
+      const suggestions = await geocode();
+      answered = true;
+      if (suggestions.length > 0) return NextResponse.json({ suggestions });
+    } catch (error) {
+      reportError(error);
     }
-    return NextResponse.json(
-      { error: "Geocoding request failed", suggestions: [] },
-      { status: 502 }
-    );
   }
+
+  const suggestions = searchLocalPlaces(q);
+  if (answered || suggestions.length > 0) {
+    return NextResponse.json({ suggestions });
+  }
+  return NextResponse.json(
+    { error: "Location search is unavailable right now", suggestions: [] },
+    { status: 502 }
+  );
 }

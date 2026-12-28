@@ -84,7 +84,7 @@ export const DOCS: DocPage[] = [
         bullets: [
           "**Address / place** — autocomplete powered by Mapbox when configured; falls back to text filters.",
           "**City and state** — filter the loaded station set.",
-          "**ZIP code** — prefix match on station ZIP.",
+          "**ZIP code** — type a ZIP or postal code and press Search to see stations within 50 miles.",
           "**Use my location** — centers the map and loads regional stations.",
         ],
       },
@@ -163,7 +163,7 @@ export const DOCS: DocPage[] = [
           "Open **Route search** in the search panel on the map.",
           "Enter origin and destination (address autocomplete or map selection).",
           "Optionally filter by car, boat, or dual classification.",
-          "Submit to draw the route and show stations sorted by distance from the route.",
+          "Submit to draw the route and list the stations in the order you will reach them.",
           "Tap a station for details or share the route URL with travel companions.",
         ],
       },

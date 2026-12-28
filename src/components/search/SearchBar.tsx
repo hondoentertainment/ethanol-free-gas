@@ -1,11 +1,11 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { StationClassification } from "@/lib/types/station";
+import { listPlaces, searchPlaces } from "@/lib/geocode/places";
+import type { StationClassification, StationWithMeta } from "@/lib/types/station";
 
 export interface SearchFilters {
   q: string;
-  zip: string;
   city: string;
   state: string;
   classification: StationClassification | "";
@@ -26,11 +26,18 @@ interface SearchBarProps {
   onChange: (filters: SearchFilters) => void;
   onSearch: () => void;
   onUseLocation: () => void;
-  onSelectLocation?: (suggestion: GeocodeSuggestion) => void;
+  onSelectLocation: (suggestion: GeocodeSuggestion) => void;
+  /** Stations matching the current text; 0 makes Search look up a place. */
+  matchCount: number;
+  /** Used to look up cities when the search service cannot be reached. */
+  stations: StationWithMeta[];
   loading?: boolean;
   classificationChips?: React.ReactNode;
   routeSearch?: React.ReactNode;
 }
+
+/** US ZIP (optionally +4) or Canadian postal code. */
+const POSTAL_CODE = /^(\d{5}(-\d{4})?|[a-z]\d[a-z]\s?\d[a-z]\d)$/i;
 
 export function SearchBar({
   filters,
@@ -38,6 +45,8 @@ export function SearchBar({
   onSearch,
   onUseLocation,
   onSelectLocation,
+  matchCount,
+  stations,
   loading,
   classificationChips,
   routeSearch,
@@ -49,35 +58,54 @@ export function SearchBar({
   const containerRef = useRef<HTMLDivElement>(null);
   const listboxId = "geocode-suggestions-list";
   const [activeIndex, setActiveIndex] = useState(-1);
+  const [notice, setNotice] = useState<string | null>(null);
+  // Text already resolved by a pick or a submit; don't suggest for it again.
+  const settledQueryRef = useRef<string | null>(null);
+  const requestRef = useRef(0);
+  const currentQueryRef = useRef(filters.q);
+  const stationsRef = useRef(stations);
+
+  useEffect(() => {
+    currentQueryRef.current = filters.q;
+    stationsRef.current = stations;
+  }, [filters.q, stations]);
 
   const fetchSuggestions = useCallback(async (query: string) => {
-    if (query.trim().length < 2) {
-      setSuggestions([]);
-      return;
-    }
-
+    const request = ++requestRef.current;
     setGeocoding(true);
     try {
       const response = await fetch(
         `/api/geocode?q=${encodeURIComponent(query.trim())}`
       );
+      if (!response.ok) throw new Error("Place search failed");
       const data = await response.json();
-      setSuggestions(data.suggestions ?? []);
-      setSuggestionsOpen((data.suggestions ?? []).length > 0);
+      const results: GeocodeSuggestion[] = data.suggestions ?? [];
+      // A slower, older request must not replace newer suggestions.
+      if (request === requestRef.current) setSuggestions(results);
+      return results;
     } catch {
-      setSuggestions([]);
+      // Offline, cities can still be found in the saved station list.
+      const results = searchPlaces(listPlaces(stationsRef.current), query);
+      if (request === requestRef.current) setSuggestions(results);
+      return results;
     } finally {
-      setGeocoding(false);
+      if (request === requestRef.current) setGeocoding(false);
     }
   }, []);
 
   useEffect(() => {
-    const timer = window.setTimeout(() => {
-      if (filters.q.trim().length >= 2) {
-        fetchSuggestions(filters.q);
-      } else {
+    const query = filters.q;
+    const timer = window.setTimeout(async () => {
+      if (settledQueryRef.current === query) return;
+      if (query.trim().length < 2) {
         setSuggestions([]);
         setSuggestionsOpen(false);
+        return;
+      }
+      const results = await fetchSuggestions(query);
+      if (settledQueryRef.current !== query) {
+        setActiveIndex(-1);
+        setSuggestionsOpen(results.length > 0);
       }
     }, 300);
 
@@ -99,17 +127,42 @@ export function SearchBar({
   }, []);
 
   function selectSuggestion(suggestion: GeocodeSuggestion) {
-    const nextFilters: SearchFilters = {
-      ...filters,
-      q: suggestion.label,
-      city: suggestion.city ?? filters.city,
-      state: suggestion.state ?? filters.state,
-      zip: suggestion.zip ?? filters.zip,
-    };
-    onChange(nextFilters);
+    settledQueryRef.current = suggestion.label;
     setSuggestionsOpen(false);
     setActiveIndex(-1);
-    onSelectLocation?.(suggestion);
+    onSelectLocation(suggestion);
+  }
+
+  /** Enter or Search: a place when the text names one, else a text filter. */
+  async function submit() {
+    if (activeIndex >= 0 && suggestions[activeIndex]) {
+      selectSuggestion(suggestions[activeIndex]);
+      return;
+    }
+    const query = filters.q.trim();
+    setSuggestionsOpen(false);
+    // Listings carry no ZIP codes, so a ZIP has to be looked up as a place.
+    const needsLookup =
+      query.length >= 2 &&
+      settledQueryRef.current !== filters.q &&
+      (matchCount === 0 || POSTAL_CODE.test(query));
+    if (!needsLookup) {
+      onSearch();
+      return;
+    }
+    settledQueryRef.current = filters.q;
+    const [first] = await fetchSuggestions(query);
+    // The search moved on while this lookup was running.
+    if (currentQueryRef.current !== filters.q) return;
+    if (first) selectSuggestion(first);
+    else {
+      setSuggestionsOpen(false);
+      setNotice(
+        navigator.onLine
+          ? `No place found for “${query}”.`
+          : `No place found for “${query}”. Offline, search by city; ZIP codes and addresses need a connection.`
+      );
+    }
   }
 
   return (
@@ -123,7 +176,12 @@ export function SearchBar({
             <input
               type="search"
               value={filters.q}
-              onChange={(e) => onChange({ ...filters, q: e.target.value })}
+              onChange={(e) => {
+                settledQueryRef.current = null;
+                setNotice(null);
+                onChange({ ...filters, q: e.target.value });
+              }}
+              aria-label="Search city, ZIP, or address"
               onFocus={() =>
                 suggestions.length > 0 && setSuggestionsOpen(true)
               }
@@ -131,12 +189,7 @@ export function SearchBar({
               className="w-full rounded-xl border border-zinc-200 px-3 py-2 text-sm outline-none ring-sky-500 focus:ring-2"
               onKeyDown={(e) => {
                 if (e.key === "Enter") {
-                  if (activeIndex >= 0 && suggestions[activeIndex]) {
-                    selectSuggestion(suggestions[activeIndex]);
-                    return;
-                  }
-                  setSuggestionsOpen(false);
-                  onSearch();
+                  void submit();
                 }
                 if (e.key === "Escape") {
                   setSuggestionsOpen(false);
@@ -192,10 +245,7 @@ export function SearchBar({
           </div>
           <button
             type="button"
-            onClick={() => {
-              setSuggestionsOpen(false);
-              onSearch();
-            }}
+            onClick={() => void submit()}
             disabled={loading}
             className="rounded-xl bg-sky-600 px-4 py-2 text-sm font-medium text-white hover:bg-sky-700 disabled:opacity-50"
           >
@@ -205,6 +255,12 @@ export function SearchBar({
 
         {geocoding && filters.q.length >= 2 && (
           <p className="mt-1 text-xs text-zinc-500">Finding locations…</p>
+        )}
+
+        {notice && (
+          <p className="mt-1 text-xs text-amber-800" role="status">
+            {notice}
+          </p>
         )}
 
         <div className="mt-2 flex flex-wrap gap-2">
@@ -234,16 +290,10 @@ export function SearchBar({
           <div className="mt-3 grid gap-2 sm:grid-cols-2">
             <input
               type="text"
-              value={filters.zip}
-              onChange={(e) => onChange({ ...filters, zip: e.target.value })}
-              placeholder="ZIP code"
-              className="rounded-xl border border-zinc-200 px-3 py-2 text-sm outline-none ring-sky-500 focus:ring-2"
-            />
-            <input
-              type="text"
               value={filters.city}
               onChange={(e) => onChange({ ...filters, city: e.target.value })}
               placeholder="City"
+              aria-label="City"
               className="rounded-xl border border-zinc-200 px-3 py-2 text-sm outline-none ring-sky-500 focus:ring-2"
             />
             <input
@@ -251,9 +301,11 @@ export function SearchBar({
               value={filters.state}
               onChange={(e) => onChange({ ...filters, state: e.target.value })}
               placeholder="State (e.g. MD)"
+              aria-label="State or province"
               className="rounded-xl border border-zinc-200 px-3 py-2 text-sm outline-none ring-sky-500 focus:ring-2"
             />
             <select
+              aria-label="Station type"
               value={filters.classification}
               onChange={(e) =>
                 onChange({

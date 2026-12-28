@@ -1,7 +1,9 @@
 import { dispatchFuelAlerts } from "@/lib/alerts/dispatch";
+import { stationIdFilter } from "@/lib/data/station-detail";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 import type { VerificationStatus } from "@/lib/types/station";
+import { readJsonBody } from "@/lib/utils/params";
 import { NextRequest, NextResponse } from "next/server";
 
 const VALID_STATUSES: VerificationStatus[] = [
@@ -12,7 +14,10 @@ const VALID_STATUSES: VerificationStatus[] = [
 ];
 
 export async function POST(request: NextRequest) {
-  const body = await request.json();
+  const body = await readJsonBody(request);
+  if (!body) {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
   const stationId = body.station_id as string | undefined;
   const status = body.status as VerificationStatus | undefined;
   const notes = (body.notes as string | undefined)?.trim() || null;
@@ -57,7 +62,7 @@ export async function POST(request: NextRequest) {
   const { data: station, error: stationError } = await supabase
     .from("stations")
     .select("id, name, lat, lng")
-    .eq("id", stationId)
+    .match(stationIdFilter(stationId))
     .maybeSingle();
 
   if (stationError) {
@@ -71,7 +76,7 @@ export async function POST(request: NextRequest) {
   const { data: verification, error } = await supabase
     .from("verifications")
     .insert({
-      station_id: stationId,
+      station_id: station.id,
       status,
       notes,
       user_id: user.id,
@@ -93,7 +98,7 @@ export async function POST(request: NextRequest) {
       const { data: fallback, error: fallbackError } = await supabase
         .from("verifications")
         .insert({
-          station_id: stationId,
+          station_id: station.id,
           status: "incorrect",
           notes: fallbackNotes,
           user_id: user.id,

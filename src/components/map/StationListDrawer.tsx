@@ -1,10 +1,14 @@
 "use client";
 
+import { useState } from "react";
 import type { StationWithMeta } from "@/lib/types/station";
 import { AdSlot } from "@/components/ads/AdSlot";
 import { StationCard } from "@/components/station/StationCard";
 import { Button } from "@/components/ui/Button";
 import { useFocusTrap } from "@/hooks/useFocusTrap";
+
+/** Rendering all 17,000+ cards at once freezes phones. */
+const PAGE_SIZE = 50;
 
 export function StationListDrawer({
   open,
@@ -27,6 +31,13 @@ export function StationListDrawer({
 }) {
   const dialogRef = useFocusTrap<HTMLDivElement>(open, onClose);
 
+  const [shown, setShown] = useState(PAGE_SIZE);
+  const [shownFor, setShownFor] = useState(stations);
+  if (shownFor !== stations) {
+    setShownFor(stations);
+    setShown(PAGE_SIZE);
+  }
+
   if (!open) return null;
 
   return (
@@ -42,7 +53,7 @@ export function StationListDrawer({
           <div>
             <p className="text-sm font-semibold text-zinc-900">{title}</p>
             <p className="text-xs text-zinc-500">
-              {stations.length} station{stations.length === 1 ? "" : "s"}
+              {stations.length.toLocaleString()} station{stations.length === 1 ? "" : "s"}
             </p>
           </div>
           <button
@@ -54,7 +65,7 @@ export function StationListDrawer({
             <span aria-hidden="true">✕</span>
           </button>
         </div>
-        <div className="grid gap-2 overflow-y-auto p-3">
+        <div className="grid grid-cols-1 gap-2 overflow-y-auto p-3">
           {stations.length === 0 ? (
             <div className="flex flex-col items-center gap-3 py-8 text-center">
               <p className="text-sm text-zinc-500">
@@ -67,7 +78,7 @@ export function StationListDrawer({
               )}
             </div>
           ) : (
-            stations.map((station, index) => (
+            stations.slice(0, shown).map((station, index) => (
               <div key={station.id}>
                 <StationCard
                   station={station}
@@ -81,6 +92,15 @@ export function StationListDrawer({
                 )}
               </div>
             ))
+          )}
+          {stations.length > shown && (
+            <Button
+              variant="secondary"
+              size="sm"
+              onClick={() => setShown((count) => count + PAGE_SIZE)}
+            >
+              Show more ({(stations.length - shown).toLocaleString()} left)
+            </Button>
           )}
         </div>
       </div>

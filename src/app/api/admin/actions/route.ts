@@ -1,5 +1,6 @@
 import { verifyAdminSecret } from "@/lib/auth/secrets";
 import { createServiceClient } from "@/lib/supabase/admin";
+import { readJsonBody } from "@/lib/utils/params";
 import { NextRequest, NextResponse } from "next/server";
 
 export async function PATCH(request: NextRequest) {
@@ -7,7 +8,10 @@ export async function PATCH(request: NextRequest) {
     return NextResponse.json({ error: "Unauthorized" }, { status: 401 });
   }
 
-  const body = await request.json();
+  const body = await readJsonBody(request);
+  if (!body) {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
   const stationId = body.station_id as string | undefined;
   const inquiryId = body.inquiry_id as string | undefined;
 

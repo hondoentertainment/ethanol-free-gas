@@ -1,11 +1,12 @@
 import { getSiteUrl } from "@/lib/site-url";
+import { toInlineJson } from "@/lib/utils/escape";
 
-/** Renders a JSON-LD <script> tag from a server-built, trusted object. */
+/** Renders a JSON-LD <script> tag from a server-built object. */
 export function JsonLd({ data }: { data: Record<string, unknown> }) {
   return (
     <script
       type="application/ld+json"
-      dangerouslySetInnerHTML={{ __html: JSON.stringify(data) }}
+      dangerouslySetInnerHTML={{ __html: toInlineJson(data) }}
     />
   );
 }

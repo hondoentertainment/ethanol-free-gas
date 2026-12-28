@@ -1,5 +1,7 @@
+import { resolveStationId } from "@/lib/data/station-detail";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
+import { readJsonBody } from "@/lib/utils/params";
 import { NextRequest, NextResponse } from "next/server";
 
 function avg(values: number[]) {
@@ -11,13 +13,18 @@ export async function GET(
   _request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const { id: stationId } = await context.params;
+  const { id } = await context.params;
 
   if (!isSupabaseConfigured()) {
     return NextResponse.json({ ratings: null, user_rating: null });
   }
 
   const supabase = await createClient();
+  const { id: stationId } = await resolveStationId(supabase, id);
+  if (!stationId) {
+    return NextResponse.json({ summary: null, user_rating: null });
+  }
+
   const { data: rows } = await supabase
     .from("station_ratings")
     .select("availability, access, cleanliness, service")
@@ -64,13 +71,16 @@ export async function POST(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const { id: stationId } = await context.params;
+  const { id } = await context.params;
 
   if (!isSupabaseConfigured()) {
     return NextResponse.json({ error: "Supabase not configured" }, { status: 503 });
   }
 
-  const body = await request.json();
+  const body = await readJsonBody(request);
+  if (!body) {
+    return NextResponse.json({ error: "Invalid JSON body" }, { status: 400 });
+  }
   const scores = {
     availability: Number(body.availability),
     access: Number(body.access),
@@ -94,6 +104,17 @@ export async function POST(
 
   if (!user) {
     return NextResponse.json({ error: "Sign in required" }, { status: 401 });
+  }
+
+  const { id: stationId, error: stationError } = await resolveStationId(
+    supabase,
+    id
+  );
+  if (stationError) {
+    return NextResponse.json({ error: stationError }, { status: 500 });
+  }
+  if (!stationId) {
+    return NextResponse.json({ error: "Station not found" }, { status: 404 });
   }
 
   const { data: rating, error } = await supabase

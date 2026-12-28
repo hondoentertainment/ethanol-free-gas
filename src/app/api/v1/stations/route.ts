@@ -5,6 +5,7 @@ import {
   queryStations,
 } from "@/lib/data/query-stations";
 import { enforceRateLimit } from "@/lib/security/rate-limit";
+import { clampedNumber, parseCoordinate } from "@/lib/utils/params";
 import { NextRequest, NextResponse } from "next/server";
 
 export async function GET(request: NextRequest) {
@@ -35,8 +36,19 @@ export async function GET(request: NextRequest) {
   const { searchParams } = request.nextUrl;
   const latParam = searchParams.get("lat");
   const lngParam = searchParams.get("lng");
-  const lat = latParam ? Number(latParam) : null;
-  const lng = lngParam ? Number(lngParam) : null;
+  const lat = parseCoordinate(latParam, "lat");
+  const lng = parseCoordinate(lngParam, "lng");
+
+  if (
+    (latParam && lat == null) ||
+    (lngParam && lng == null) ||
+    (lat == null) !== (lng == null)
+  ) {
+    return NextResponse.json(
+      { error: "lat and lng must be provided together as valid coordinates" },
+      { status: 400 }
+    );
+  }
 
   try {
     const stations = await queryStations({
@@ -49,8 +61,8 @@ export async function GET(request: NextRequest) {
       ),
       lat,
       lng,
-      radius: Number(searchParams.get("radius") ?? 25),
-      limit: Math.min(Number(searchParams.get("limit") ?? 100), 500),
+      radius: clampedNumber(searchParams.get("radius"), 25, 1, 100),
+      limit: clampedNumber(searchParams.get("limit"), 100, 1, 500),
     });
 
     return NextResponse.json({

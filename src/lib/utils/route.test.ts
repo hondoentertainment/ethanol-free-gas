@@ -1,5 +1,9 @@
 import { describe, expect, it } from "vitest";
-import { distanceToPolylineMiles, sortStationsForDisplay } from "@/lib/utils/route";
+import {
+  createRouteLocator,
+  distanceToPolylineMiles,
+  sortStationsForDisplay,
+} from "@/lib/utils/route";
 
 describe("distanceToPolylineMiles", () => {
   it("returns 0 for a point on the polyline", () => {
@@ -19,5 +23,36 @@ describe("sortStationsForDisplay", () => {
       { is_premium: true, distance_miles: 10 },
     ]);
     expect(sorted[0].is_premium).toBe(true);
+  });
+});
+
+describe("createRouteLocator", () => {
+  // A long, detailed route: about 690 miles of north-south road, 5000 points.
+  const route = Array.from({ length: 5000 }, (_, i) => ({
+    lat: 30 + i * 0.002,
+    lng: -97 + Math.sin(i / 50) * 0.05,
+  }));
+
+  it("agrees with a check of every segment", () => {
+    const locate = createRouteLocator(route, 5);
+    for (let i = 0; i < 60; i++) {
+      const point = { lat: 30 + i * 0.16, lng: -97.1 + (i % 7) * 0.04 };
+      const exact = distanceToPolylineMiles(point, route);
+      const found = locate(point);
+      if (exact <= 5) expect(found!.distance).toBeCloseTo(exact, 6);
+      else expect(found).toBeNull();
+    }
+  });
+
+  it("measures how far along the route a station is", () => {
+    const locate = createRouteLocator(
+      [
+        { lat: 30, lng: -97 },
+        { lat: 32, lng: -97 },
+      ],
+      5
+    );
+    expect(locate({ lat: 31, lng: -97.01 })!.mile).toBeCloseTo(69.1, 0);
+    expect(locate({ lat: 31, lng: -98 })).toBeNull();
   });
 });

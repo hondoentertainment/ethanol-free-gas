@@ -3,8 +3,9 @@ import { notFound } from "next/navigation";
 import { StationDetailClient } from "@/components/station/StationDetailClient";
 import { getStationDetail } from "@/lib/data/station-detail";
 import { queryStations } from "@/lib/data/query-stations";
+import { JsonLd } from "@/components/seo/JsonLd";
 import { getSiteUrl } from "@/lib/site-url";
-import { getRegionName } from "@/lib/data/state-stats";
+import { getRegionName } from "@/lib/data/region-names";
 import type { StationWithMeta } from "@/lib/types/station";
 
 function stationPageTitle(station: {
@@ -62,13 +63,9 @@ export default async function StationPage({
   params: Promise<{ id: string }>;
 }) {
   const { id } = await params;
-  let detail;
-  try {
-    detail = await getStationDetail(id);
-  } catch {
-    detail = null;
-  }
-
+  // A database outage throws to the error page. Answering 404 instead would
+  // tell search engines the station is gone.
+  const detail = await getStationDetail(id);
   if (!detail) notFound();
 
   const { station, verifications, photos } = detail;
@@ -118,12 +115,9 @@ export default async function StationPage({
 
   return (
     <>
-      <script
-        type="application/ld+json"
-        dangerouslySetInnerHTML={{ __html: JSON.stringify(jsonLd) }}
-      />
+      <JsonLd data={jsonLd} />
       <StationDetailClient
-        id={id}
+        id={station.id}
         initialStation={station}
         initialVerifications={verifications}
         initialPhotos={photos}
