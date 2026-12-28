@@ -20,4 +20,15 @@ test("the map and its stations work offline", async ({ page, context }) => {
   await page.reload();
   await expect.poll(() => listCount(page)).toBeGreaterThan(10000);
   await expect(page.getByText(/Showing stations saved/)).toBeVisible();
+
+  // Cities come from the saved list; "nashville tn" matches no listing's text.
+  const search = page.getByRole("combobox").first();
+  await search.fill("nashville tn");
+  await search.press("Enter");
+  await expect(search).toHaveValue("Nashville, TN");
+  await expect.poll(() => listCount(page)).toBeGreaterThan(0);
+
+  await search.fill("37201");
+  await search.press("Enter");
+  await expect(page.getByText(/ZIP codes and addresses need/)).toBeVisible();
 });

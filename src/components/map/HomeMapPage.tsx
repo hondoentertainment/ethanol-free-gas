@@ -395,6 +395,7 @@ export function HomeMapPage() {
             onUseLocation={handleUseLocation}
             onSelectLocation={handleSelectLocation}
             matchCount={displayStations.length}
+            stations={allStations}
             loading={loading}
             classificationChips={
               <ClassificationFilterChips

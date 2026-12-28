@@ -41,8 +41,14 @@ function countStates(rows: Omit<RegionRow, "city">[]): StateStat[] {
   return Array.from(counts.values()).sort((a, b) => b.count - a.count);
 }
 
+/** A database that hangs should give way to the bundled list. */
+const QUERY_TIMEOUT_MS = 8000;
+
 /** Every row of a stations select, or null when the database is unavailable. */
-async function fetchAllRows<T>(columns: string): Promise<T[] | null> {
+async function fetchAllRows<T>(
+  columns: string,
+  deadline?: AbortSignal
+): Promise<T[] | null> {
   if (!shouldTryDatabase()) return null;
   const PAGE_SIZE = 1000;
   const rows: T[] = [];
@@ -54,7 +60,8 @@ async function fetchAllRows<T>(columns: string): Promise<T[] | null> {
         .select(columns)
         .order("id", { ascending: true })
         .range(from, from + PAGE_SIZE - 1)
-        .retry(false);
+        .retry(false)
+        .abortSignal(deadline ?? AbortSignal.timeout(QUERY_TIMEOUT_MS));
       if (error || !data) {
         markDatabaseDown();
         return null;
@@ -88,19 +95,26 @@ export async function getStationSitemapEntries(): Promise<StationSitemapEntry[]>
 }
 
 export async function getStateStationStats(): Promise<StateStat[]> {
+  // Shared, so a hung database is only waited for once.
+  const deadline = AbortSignal.timeout(QUERY_TIMEOUT_MS);
   if (shouldTryDatabase()) {
     try {
       const supabase = await createClient();
       const { data, error } = await supabase
         .rpc("state_station_counts")
-        .retry(false);
+        .retry(false)
+        .abortSignal(deadline);
       if (!error && data) return data as StateStat[];
     } catch (error) {
-      // Fall through to the bundled dataset.
+      // Fall through to counting the rows.
       unstable_rethrow(error);
     }
   }
-  return countStates(getAllPureGasStations());
+  const rows = await fetchAllRows<Omit<RegionRow, "city">>(
+    "state, country",
+    deadline
+  );
+  return countStates(rows ?? getAllPureGasStations());
 }
 
 export {

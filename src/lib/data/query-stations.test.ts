@@ -6,6 +6,7 @@ const db = vi.hoisted(() => ({
   stations: [] as Record<string, unknown>[],
   verifications: [] as Record<string, unknown>[],
   error: null as { message: string } | null,
+  verificationError: null as { message: string } | null,
   orFilters: [] as string[],
 }));
 
@@ -13,6 +14,8 @@ vi.mock("@/lib/supabase/server", () => ({
   createClient: async () => ({
     from(table: "stations" | "verifications") {
       let rows = [...db[table]];
+      const error =
+        db.error ?? (table === "verifications" ? db.verificationError : null);
       let range = [0, Infinity];
       const compare =
         (test: (a: never, b: never) => boolean) => (column: string, value: unknown) => {
@@ -39,11 +42,11 @@ vi.mock("@/lib/supabase/server", () => ({
         },
         then: (resolve: (value: unknown) => void) =>
           resolve({
-            data: db.error
+            data: error
               ? null
               : rows.slice(range[0], Math.min(range[1] + 1, range[0] + 1000)),
             count: rows.length,
-            error: db.error,
+            error,
           }),
       };
       return builder;
@@ -86,6 +89,7 @@ beforeEach(() => {
   db.stations = [];
   db.verifications = [];
   db.error = null;
+  db.verificationError = null;
   db.orFilters = [];
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_URL", "https://db.test");
   vi.stubEnv("NEXT_PUBLIC_SUPABASE_ANON_KEY", "key");
@@ -127,6 +131,16 @@ describe("queryStations with a database", () => {
     }
     const results = await queryStations({ all: true });
     expect(results.find((s) => s.id === "s-399")?.listing_status).toBe("closed");
+  });
+
+  it("keeps live stations when only the verifications fail", async () => {
+    insert(station("live", 30, -97));
+    db.verificationError = { message: "statement timeout" };
+    for (let i = 0; i < 2; i++) {
+      const { stations, source } = await queryStationsWithSource({ all: true });
+      expect(source).toBe("supabase");
+      expect(stations.map((s) => s.id)).toEqual(["live"]);
+    }
   });
 
   it("accepts a full state name", async () => {

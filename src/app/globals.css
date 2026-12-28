@@ -88,7 +88,8 @@ body {
 
 /* Clear the search panel, which covers the top of the map on phones. */
 @media (max-width: 640px) {
-  .leaflet-top.leaflet-right {
+  .leaflet-top.leaflet-right,
+  .mapboxgl-ctrl-top-right {
     top: 11.5rem;
   }
 }

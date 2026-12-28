@@ -1,6 +1,7 @@
 import { findPureGasStation, PURE_GAS_ID_PREFIX } from "@/lib/data/pure-gas";
 import { enrichStation, MOCK_STATIONS } from "@/lib/data/stations";
 import { markDatabaseDown, shouldTryDatabase } from "@/lib/data/database-status";
+import { reportError } from "@/lib/observability/report";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 import type { Station, StationWithMeta, Verification } from "@/lib/types/station";
@@ -23,6 +24,21 @@ export function stationIdFilter(id: string): Record<string, string> {
         external_id: id.slice(PURE_GAS_ID_PREFIX.length),
       }
     : { id };
+}
+
+/** The database id behind a station link, or null when it is not listed there. */
+export async function resolveStationId(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  id: string
+): Promise<{ id: string | null; error: string | null }> {
+  if (isUuid(id)) return { id, error: null };
+  if (!id.startsWith(PURE_GAS_ID_PREFIX)) return { id: null, error: null };
+  const { data, error } = await supabase
+    .from("stations")
+    .select("id")
+    .match(stationIdFilter(id))
+    .maybeSingle();
+  return { id: data?.id ?? null, error: error?.message ?? null };
 }
 
 export interface StationPhoto {
@@ -97,7 +113,8 @@ export async function getStationDetail(id: string): Promise<StationDetail | null
         .limit(12),
     ]);
 
-  if (verificationError) throw new Error(verificationError.message);
+  // The listing is still worth showing without its reports.
+  if (verificationError) reportError(new Error(verificationError.message));
 
   const verificationRows = (verifications ?? []) as Verification[];
   const enriched = enrichStation(station as Station, verificationRows);

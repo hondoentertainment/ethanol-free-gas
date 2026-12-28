@@ -211,6 +211,36 @@ async function fetchAllPages<T>(
   return rows;
 }
 
+/** Reports for the given stations, newest first. */
+async function fetchVerifications(
+  supabase: Awaited<ReturnType<typeof createClient>>,
+  stations: StationWithMeta[]
+): Promise<Verification[]> {
+  // Very large .in() lists produce an oversized URL, so past a threshold read
+  // the much smaller verifications table instead and match in memory.
+  const VERIFICATION_IN_LIMIT = 300;
+  const ids =
+    stations.length <= VERIFICATION_IN_LIMIT ? stations.map((s) => s.id) : null;
+  return fetchAllPages<Verification>(
+    (from, to, withCount) => {
+      let query = supabase
+        .from("verifications")
+        .select(
+          "station_id,status,created_at,notes",
+          withCount ? { count: "exact" } : undefined
+        )
+        .order("created_at", { ascending: false })
+        .order("id", { ascending: true });
+      if (ids) query = query.in("station_id", ids);
+      return query
+        .range(from, to)
+        .retry(false)
+        .abortSignal(AbortSignal.timeout(QUERY_TIMEOUT_MS));
+    },
+    100000
+  );
+}
+
 async function queryDatabase(
   params: StationQueryParams,
   radius: number,
@@ -260,29 +290,15 @@ async function queryDatabase(
   );
   if (stations.length === 0) return [];
 
-  // Very large .in() lists produce an oversized URL, so past a threshold read
-  // the much smaller verifications table instead and match in memory.
-  const VERIFICATION_IN_LIMIT = 300;
-  const ids =
-    stations.length <= VERIFICATION_IN_LIMIT ? stations.map((s) => s.id) : null;
-  const verifications = await fetchAllPages<Verification>(
-    (from, to, withCount) => {
-      let query = supabase
-        .from("verifications")
-        .select(
-          "station_id,status,created_at,notes",
-          withCount ? { count: "exact" } : undefined
-        )
-        .order("created_at", { ascending: false })
-        .order("id", { ascending: true });
-      if (ids) query = query.in("station_id", ids);
-      return query
-        .range(from, to)
-        .retry(false)
-        .abortSignal(AbortSignal.timeout(QUERY_TIMEOUT_MS));
-    },
-    100000
-  );
+  let verifications: Verification[];
+  try {
+    verifications = await fetchVerifications(supabase, stations);
+  } catch (error) {
+    // Live listings without their reports beat falling back to bundled data.
+    unstable_rethrow(error);
+    reportError(error, { query: "verifications" });
+    return stations;
+  }
 
   const byStation = new Map<string, Verification[]>();
   for (const verification of verifications) {

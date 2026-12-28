@@ -87,16 +87,16 @@ export function MapView({
 
   const fitMapToStations = useCallback(() => {
     const map = mapRef.current?.getMap();
-    if (!map || stations.length === 0) {
+    // A route is framed even when no stations are along it.
+    const bounds = boundsFromPoints(
+      routePolyline?.length ? routePolyline : stations
+    );
+    if (!map || !bounds) {
       pendingFitRef.current = true;
       return;
     }
 
     pendingFitRef.current = false;
-    const bounds = boundsFromPoints(
-      routePolyline?.length ? routePolyline : stations
-    );
-    if (!bounds) return;
 
     suppressMoveEndRef.current = true;
     map.fitBounds(
@@ -209,7 +209,7 @@ export function MapView({
       mapStyle="mapbox://styles/mapbox/streets-v12"
       attributionControl={false}
     >
-      <NavigationControl position="bottom-right" />
+      <NavigationControl position="top-right" />
 
       {userLocation && (
         <Marker latitude={userLocation.lat} longitude={userLocation.lng}>

@@ -1,3 +1,4 @@
+import { stationIdFilter } from "@/lib/data/station-detail";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 import { NextRequest, NextResponse } from "next/server";
@@ -9,7 +10,7 @@ export async function POST(
   request: NextRequest,
   context: { params: Promise<{ id: string }> }
 ) {
-  const { id: stationId } = await context.params;
+  const { id } = await context.params;
 
   if (!isSupabaseConfigured()) {
     return NextResponse.json(
@@ -33,12 +34,14 @@ export async function POST(
   const { data: station } = await supabase
     .from("stations")
     .select("id")
-    .eq("id", stationId)
+    .match(stationIdFilter(id))
     .maybeSingle();
 
   if (!station) {
     return NextResponse.json({ error: "Station not found" }, { status: 404 });
   }
+
+  const stationId = station.id;
 
   const formData = await request.formData();
   const file = formData.get("file");

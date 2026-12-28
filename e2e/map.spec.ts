@@ -120,6 +120,33 @@ test("searching a ZIP code finds stations around it", async ({ page }) => {
   expect(await listCount(page)).toBeLessThan(1000);
 });
 
+test("a slow place lookup does not replace a newer search", async ({ page }) => {
+  let release = () => {};
+  const held = new Promise<void>((resolve) => (release = resolve));
+  await page.route("**/api/geocode**", async (route) => {
+    const isOld = route.request().url().includes("37201");
+    if (isOld) await held;
+    await route.fulfill({
+      json: {
+        suggestions: isOld
+          ? [{ id: "1", label: "37201, Nashville", lat: 36.1665, lng: -86.778 }]
+          : [],
+      },
+    });
+  });
+  await openMap(page);
+  await expect.poll(() => listCount(page)).toBeGreaterThan(10000);
+  const search = page.getByRole("combobox").first();
+  await search.fill("37201");
+  await search.press("Enter");
+  await search.fill("Austin");
+  const late = page.waitForResponse(/geocode\?q=37201/);
+  release();
+  await late;
+  await page.waitForTimeout(500);
+  await expect(search).toHaveValue("Austin");
+});
+
 test("the list shows a page at a time", async ({ page }) => {
   await openMap(page);
   await expect.poll(() => listCount(page)).toBeGreaterThan(10000);

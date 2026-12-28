@@ -1,7 +1,8 @@
 "use client";
 
 import { useCallback, useEffect, useRef, useState } from "react";
-import type { StationClassification } from "@/lib/types/station";
+import { listPlaces, searchPlaces } from "@/lib/geocode/places";
+import type { StationClassification, StationWithMeta } from "@/lib/types/station";
 
 export interface SearchFilters {
   q: string;
@@ -28,6 +29,8 @@ interface SearchBarProps {
   onSelectLocation: (suggestion: GeocodeSuggestion) => void;
   /** Stations matching the current text; 0 makes Search look up a place. */
   matchCount: number;
+  /** Used to look up cities when the search service cannot be reached. */
+  stations: StationWithMeta[];
   loading?: boolean;
   classificationChips?: React.ReactNode;
   routeSearch?: React.ReactNode;
@@ -43,6 +46,7 @@ export function SearchBar({
   onUseLocation,
   onSelectLocation,
   matchCount,
+  stations,
   loading,
   classificationChips,
   routeSearch,
@@ -58,6 +62,13 @@ export function SearchBar({
   // Text already resolved by a pick or a submit; don't suggest for it again.
   const settledQueryRef = useRef<string | null>(null);
   const requestRef = useRef(0);
+  const currentQueryRef = useRef(filters.q);
+  const stationsRef = useRef(stations);
+
+  useEffect(() => {
+    currentQueryRef.current = filters.q;
+    stationsRef.current = stations;
+  }, [filters.q, stations]);
 
   const fetchSuggestions = useCallback(async (query: string) => {
     const request = ++requestRef.current;
@@ -66,14 +77,17 @@ export function SearchBar({
       const response = await fetch(
         `/api/geocode?q=${encodeURIComponent(query.trim())}`
       );
+      if (!response.ok) throw new Error("Place search failed");
       const data = await response.json();
       const results: GeocodeSuggestion[] = data.suggestions ?? [];
       // A slower, older request must not replace newer suggestions.
       if (request === requestRef.current) setSuggestions(results);
       return results;
     } catch {
-      if (request === requestRef.current) setSuggestions([]);
-      return [];
+      // Offline, cities can still be found in the saved station list.
+      const results = searchPlaces(listPlaces(stationsRef.current), query);
+      if (request === requestRef.current) setSuggestions(results);
+      return results;
     } finally {
       if (request === requestRef.current) setGeocoding(false);
     }
@@ -138,10 +152,16 @@ export function SearchBar({
     }
     settledQueryRef.current = filters.q;
     const [first] = await fetchSuggestions(query);
+    // The search moved on while this lookup was running.
+    if (currentQueryRef.current !== filters.q) return;
     if (first) selectSuggestion(first);
     else {
       setSuggestionsOpen(false);
-      setNotice(`No place found for “${query}”.`);
+      setNotice(
+        navigator.onLine
+          ? `No place found for “${query}”.`
+          : `No place found for “${query}”. Offline, search by city; ZIP codes and addresses need a connection.`
+      );
     }
   }
 
