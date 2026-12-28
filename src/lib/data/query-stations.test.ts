@@ -137,8 +137,11 @@ describe("queryStations with a database", () => {
     insert(station("live", 30, -97));
     db.verificationError = { message: "statement timeout" };
     for (let i = 0; i < 2; i++) {
-      const { stations, source } = await queryStationsWithSource({ all: true });
+      const { stations, source, complete } = await queryStationsWithSource({
+        all: true,
+      });
       expect(source).toBe("supabase");
+      expect(complete).toBe(false); // keeps it out of the long-lived cache
       expect(stations.map((s) => s.id)).toEqual(["live"]);
     }
   });

@@ -166,6 +166,15 @@ test("a shared route that fails still shows the map's stations", async ({ page }
   expect(await listCount(page)).toBeGreaterThan(10000);
 });
 
+test("an error message leaves the zoom buttons usable on phones", async ({ page }) => {
+  await page.setViewportSize({ width: 390, height: 844 });
+  await page.route("**/api/stations?**", (route) => route.abort());
+  await openMap(page);
+  await expect(page.getByText(/No stations are saved/)).toBeVisible();
+  await page.getByRole("button", { name: "Zoom in" }).click();
+  await page.getByRole("button", { name: "Zoom out" }).click();
+});
+
 test("bundled stations have working detail pages", async ({ page, request }) => {
   const response = await request.get(
     "/api/stations?lat=36.16&lng=-86.78&limit=1"

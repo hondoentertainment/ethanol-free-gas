@@ -13,6 +13,7 @@ import {
 } from "@/lib/data/pure-gas";
 import { ALL_DEMO_STATIONS } from "@/lib/data/seed-stations";
 import { markDatabaseDown, shouldTryDatabase } from "@/lib/data/database-status";
+import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 import type {
   Station,
@@ -63,6 +64,8 @@ export type StationSource = "supabase" | "pure-gas" | "demo";
 export interface StationQueryResult {
   stations: StationWithMeta[];
   source: StationSource;
+  /** False when a database failure left out data, so it must not be cached long. */
+  complete: boolean;
 }
 
 const MAX_RESULTS = 20000;
@@ -245,7 +248,7 @@ async function queryDatabase(
   params: StationQueryParams,
   radius: number,
   limit: number
-): Promise<StationWithMeta[]> {
+): Promise<Omit<StationQueryResult, "source">> {
   const supabase = await createClient();
   const bounds = searchBounds(params, radius);
   const q = params.q ? sanitizeSearchText(params.q) : "";
@@ -288,7 +291,7 @@ async function queryDatabase(
     radius,
     limit
   );
-  if (stations.length === 0) return [];
+  if (stations.length === 0) return { stations, complete: true };
 
   let verifications: Verification[];
   try {
@@ -297,7 +300,7 @@ async function queryDatabase(
     // Live listings without their reports beat falling back to bundled data.
     unstable_rethrow(error);
     reportError(error, { query: "verifications" });
-    return stations;
+    return { stations, complete: false };
   }
 
   const byStation = new Map<string, Verification[]>();
@@ -306,10 +309,13 @@ async function queryDatabase(
     if (list) list.push(verification);
     else byStation.set(verification.station_id, [verification]);
   }
-  return stations.map((station) => {
-    const list = byStation.get(station.id);
-    return list ? enrichStation(station, list) : station;
-  });
+  return {
+    stations: stations.map((station) => {
+      const list = byStation.get(station.id);
+      return list ? enrichStation(station, list) : station;
+    }),
+    complete: true,
+  };
 }
 
 /**
@@ -328,7 +334,7 @@ export async function queryStationsWithSource(
   if (shouldTryDatabase()) {
     try {
       return {
-        stations: await queryDatabase(params, radius, limit),
+        ...(await queryDatabase(params, radius, limit)),
         source: "supabase",
       };
     } catch (error) {
@@ -342,6 +348,7 @@ export async function queryStationsWithSource(
   return {
     stations: refineStations(filterLocalStations(params), params, radius, limit),
     source: isPureGasDataAvailable() ? "pure-gas" : "demo",
+    complete: !isSupabaseConfigured(),
   };
 }
 

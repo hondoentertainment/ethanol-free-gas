@@ -534,7 +534,7 @@ export function HomeMapPage() {
 
       {error && (
         <div
-          className="absolute left-3 right-3 top-[13.5rem] z-10 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900 shadow-sm"
+          className="absolute left-3 right-14 top-[13.5rem] sm:right-3 z-10 rounded-xl bg-amber-50 px-3 py-2 text-xs text-amber-900 shadow-sm"
           role="alert"
         >
           {error}

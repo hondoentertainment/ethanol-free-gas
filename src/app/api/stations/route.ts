@@ -47,7 +47,7 @@ export async function GET(request: NextRequest) {
   }
 
   try {
-    const { stations, source } = await queryStationsWithSource({
+    const { stations, source, complete } = await queryStationsWithSource({
       q: searchParams.get("q")?.trim(),
       zip: searchParams.get("zip")?.trim(),
       city: searchParams.get("city")?.trim(),
@@ -76,8 +76,8 @@ export async function GET(request: NextRequest) {
           // multi-user loads instantly while revalidating in the background.
           // The nationwide "all" dataset only changes on the weekly import, so
           // it can be cached far more aggressively than location/search queries.
-          // A fallback response must not outlive the outage that caused it.
-          "Cache-Control": showAll && !(isSupabaseConfigured() && source !== "supabase")
+          // A partial or fallback response must not outlive the outage that caused it.
+          "Cache-Control": showAll && complete
             ? "public, max-age=300, s-maxage=3600, stale-while-revalidate=86400"
             : "public, max-age=30, s-maxage=60, stale-while-revalidate=300",
         },
