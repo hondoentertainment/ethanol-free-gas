@@ -456,7 +456,11 @@ export function HomeMapPage() {
                   return;
                 }
                 setNearbyOnly((v) => !v);
-                setPlace(null);
+                if (place) {
+                  // Its label is not text to match stations against.
+                  setPlace(null);
+                  setFilters((prev) => ({ ...prev, q: "" }));
+                }
                 fitToResults();
               }}
               className={`rounded-xl px-3 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 ${

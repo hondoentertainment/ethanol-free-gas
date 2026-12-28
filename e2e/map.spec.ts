@@ -74,6 +74,33 @@ test("picking a place lists the stations near it", async ({ page }) => {
   await expect(dialog.getByText(/\d mi$/).first()).toBeInViewport({ ratio: 1 });
 });
 
+test("switching from a picked place to nearby shows stations around the user", async ({
+  page,
+  context,
+}) => {
+  await context.grantPermissions(["geolocation"]);
+  await context.setGeolocation({ latitude: 30.2672, longitude: -97.7431 });
+  await page.route("**/api/geocode**", (route) =>
+    route.fulfill({
+      json: {
+        suggestions: [
+          { id: "1", label: "Nashville, Davidson County", lat: 36.16, lng: -86.78 },
+        ],
+      },
+    })
+  );
+  await openMap(page);
+  await expect.poll(() => listCount(page)).toBeGreaterThan(10000);
+  await page.getByRole("combobox").first().fill("Nashville");
+  await page.getByRole("option").first().click();
+  await expect.poll(() => listCount(page)).toBeLessThan(1000);
+
+  await page.getByRole("button", { name: "Filter nearby" }).click();
+  await expect(page.getByRole("button", { name: "Nearby only" })).toBeVisible();
+  expect(await listCount(page)).toBeGreaterThan(0);
+  await expect(page.getByRole("combobox").first()).toHaveValue("");
+});
+
 test("searching a ZIP code finds stations around it", async ({ page }) => {
   await page.route("**/api/geocode**", (route) =>
     route.fulfill({
