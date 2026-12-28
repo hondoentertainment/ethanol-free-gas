@@ -546,27 +546,27 @@ export function HomeMapPage() {
       )}
 
       {routeMode && (
-        <div className="absolute inset-x-0 top-[11.5rem] z-10 flex justify-center gap-2 px-3 pointer-events-none">
+        <div className="absolute inset-x-0 top-[11.5rem] z-10 flex gap-2 whitespace-nowrap pl-3 pr-14 sm:justify-center sm:px-3 pointer-events-none">
           <button
             type="button"
             onClick={clearRoute}
-            className="pointer-events-auto rounded-full bg-sky-600 px-4 py-2 text-sm font-medium text-white shadow-lg hover:bg-sky-700"
+            className="pointer-events-auto rounded-full bg-sky-600 px-3 py-2 text-sm font-medium text-white shadow-lg hover:bg-sky-700"
           >
-            Clear route search
+            Clear route
           </button>
           {routeEndpoints && (
             <>
               <button
                 type="button"
                 onClick={copyRouteLink}
-                className="pointer-events-auto rounded-full bg-white px-4 py-2 text-sm font-medium text-zinc-800 shadow-lg ring-1 ring-zinc-200 hover:bg-zinc-50"
+                className="pointer-events-auto rounded-full bg-white px-3 py-2 text-sm font-medium text-zinc-800 shadow-lg ring-1 ring-zinc-200 hover:bg-zinc-50"
               >
                 {shareCopied ? "Link copied!" : "Share route"}
               </button>
               <button
                 type="button"
                 onClick={saveCurrentRoute}
-                className="pointer-events-auto rounded-full bg-white px-4 py-2 text-sm font-medium text-zinc-800 shadow-lg ring-1 ring-zinc-200 hover:bg-zinc-50"
+                className="pointer-events-auto rounded-full bg-white px-3 py-2 text-sm font-medium text-zinc-800 shadow-lg ring-1 ring-zinc-200 hover:bg-zinc-50"
               >
                 {routeSaved ? "Route saved!" : "Save route"}
               </button>

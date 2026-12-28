@@ -37,7 +37,7 @@ test("a planned route can be cleared", async ({ page }) => {
   await page.getByLabel("Destination").fill("B town");
   await page.getByRole("button", { name: "Search route" }).click();
   await expect(page).toHaveURL(/olat=36/);
-  await page.getByRole("button", { name: "Clear route search" }).click();
+  await page.getByRole("button", { name: "Clear route" }).click();
   await expect.poll(() => listCount(page)).toBeGreaterThan(10000);
   await expect(page).not.toHaveURL(/olat/);
 });
