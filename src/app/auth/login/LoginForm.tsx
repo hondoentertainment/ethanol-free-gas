@@ -2,6 +2,8 @@
 
 import { useSearchParams } from "next/navigation";
 import { useState } from "react";
+import { AccountsUnavailable } from "@/components/layout/AccountsUnavailable";
+import { useAccountsAvailable } from "@/hooks/useAccountsAvailable";
 import { createClient } from "@/lib/supabase/client";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 
@@ -14,7 +16,8 @@ export function LoginForm() {
     authError === "auth" ? "Sign-in failed. Please try again." : null
   );
   const [loading, setLoading] = useState(false);
-  const supabaseReady = isSupabaseConfigured();
+  const accountsAvailable = useAccountsAvailable();
+  const supabaseReady = isSupabaseConfigured() && accountsAvailable;
 
   async function signInWithEmail() {
     if (!supabaseReady) return;
@@ -97,14 +100,10 @@ export function LoginForm() {
         </p>
       </div>
 
+      {!supabaseReady ? (
+        <AccountsUnavailable feature="Sign-in is" />
+      ) : (
       <div className="rounded-2xl border border-zinc-200 bg-white p-5 shadow-sm">
-        {!supabaseReady ? (
-          <p className="text-sm text-amber-800">
-            Supabase is not configured. Copy <code>.env.example</code> to{" "}
-            <code>.env.local</code> and add your project URL and anon key.
-          </p>
-        ) : (
-          <>
         <label className="block text-sm font-medium text-zinc-700">
           Email
           <input
@@ -158,9 +157,8 @@ export function LoginForm() {
             {message}
           </p>
         )}
-          </>
-        )}
       </div>
+      )}
     </div>
   );
 }

@@ -6,6 +6,7 @@ import { ClassificationBadge } from "./ClassificationBadge";
 import { DirectionsLinks } from "./DirectionsLinks";
 import { ListingStatusBadge, ListingStatusBanner } from "./ListingStatus";
 import { PremiumBadge } from "./PremiumBadge";
+import { SaveStationButton } from "./SaveStationButton";
 import { ShareStationButton } from "./ShareStationButton";
 import { VerificationBadge } from "./VerificationBadge";
 import { VerificationForm } from "./VerificationForm";
@@ -122,6 +123,7 @@ export function StationBottomSheet({
           >
             View full details
           </Link>
+          <SaveStationButton station={station} />
           <ShareStationButton
             stationId={station.id}
             stationName={station.name}

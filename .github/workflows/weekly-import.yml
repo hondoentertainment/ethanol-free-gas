@@ -6,7 +6,41 @@ on:
   workflow_dispatch:
 
 jobs:
-  import:
+  # Keeps the list bundled with the app fresh. Needs no database.
+  bundled-list:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      BRANCH: automated/station-data
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+      - run: npm ci
+      - run: npm run import:pure-gas
+      - run: npm test
+      - name: Push the new list
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -B "$BRANCH"
+          git add data/pure-gas-stations.json
+          git commit -m "Update bundled station list from pure-gas.org"
+          git push --force origin "$BRANCH"
+      - name: Open a pull request, unless one is open
+        run: |
+          if [ -z "$(gh pr list --head "$BRANCH" --state open --json number --jq '.[].number')" ]; then
+            gh pr create --head "$BRANCH" \
+              --title "Update the bundled station list" \
+              --body "Weekly refresh from pure-gas.org. Merge to publish it."
+          fi
+
+  database:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

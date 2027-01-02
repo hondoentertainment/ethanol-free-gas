@@ -3,12 +3,15 @@
 import Link from "next/link";
 import { useRouter } from "next/navigation";
 import { useState } from "react";
+import { AccountsUnavailable } from "@/components/layout/AccountsUnavailable";
+import { useAccountsAvailable } from "@/hooks/useAccountsAvailable";
 import { useUser } from "@/hooks/useUser";
 import type { StationClassification } from "@/lib/types/station";
 
 export function AddStationForm() {
   const router = useRouter();
   const { user, loading: authLoading } = useUser();
+  const accountsAvailable = useAccountsAvailable();
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [form, setForm] = useState({
@@ -77,6 +80,10 @@ export function AddStationForm() {
     } finally {
       setSubmitting(false);
     }
+  }
+
+  if (!accountsAvailable) {
+    return <AccountsUnavailable feature="Adding stations is" />;
   }
 
   if (authLoading) {

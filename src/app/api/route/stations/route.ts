@@ -60,7 +60,8 @@ export async function GET(request: NextRequest) {
       ),
       routePolyline,
       corridorMiles,
-      limit: 500,
+      // In route order, so a low limit would cut off the far end of the trip.
+      limit: 3000,
     });
 
     return NextResponse.json({

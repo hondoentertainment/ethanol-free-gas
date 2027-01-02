@@ -1,4 +1,5 @@
 import { getBadgesForPoints, CONTRIBUTOR_BADGES } from "@/lib/gamification/badges";
+import { markDatabaseDown, shouldTryDatabase } from "@/lib/data/database-status";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 import Link from "next/link";
@@ -24,15 +25,23 @@ async function getLeaders() {
     ];
   }
 
+  if (!shouldTryDatabase()) return null;
+
   const supabase = await createClient();
-  const { data } = await supabase
+  const { data, error } = await supabase
     .from("profiles")
     .select("id, display_name, contributor_points")
     .gt("contributor_points", 0)
     .order("contributor_points", { ascending: false })
-    .limit(50);
+    .limit(50)
+    .retry(false)
+    .abortSignal(AbortSignal.timeout(8000));
 
-  return data ?? [];
+  if (error) {
+    markDatabaseDown();
+    return null;
+  }
+  return data;
 }
 
 export default async function LeaderboardPage() {
@@ -50,7 +59,11 @@ export default async function LeaderboardPage() {
       </p>
 
       <div className="mt-6 rounded-2xl border border-zinc-200 bg-white shadow-sm">
-        {leaders.length === 0 ? (
+        {!leaders ? (
+          <p className="p-6 text-sm text-zinc-700">
+            The leaderboard can&apos;t be loaded right now. Please try again later.
+          </p>
+        ) : leaders.length === 0 ? (
           <p className="p-6 text-sm text-zinc-500">
             No contributors yet. Add or verify a station to appear here.
           </p>

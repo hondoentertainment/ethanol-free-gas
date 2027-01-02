@@ -47,6 +47,8 @@ export interface Station {
   is_premium: boolean;
   is_sponsored: boolean;
   submitted_by: string | null;
+  /** Only loaded for a single station, to keep the lists small. */
+  notes?: string | null;
   created_at: string;
   updated_at: string;
 }

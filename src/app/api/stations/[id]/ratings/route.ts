@@ -1,4 +1,5 @@
 import { resolveStationId } from "@/lib/data/station-detail";
+import { shouldTryDatabase } from "@/lib/data/database-status";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
 import { readJsonBody } from "@/lib/utils/params";
@@ -15,8 +16,8 @@ export async function GET(
 ) {
   const { id } = await context.params;
 
-  if (!isSupabaseConfigured()) {
-    return NextResponse.json({ ratings: null, user_rating: null });
+  if (!shouldTryDatabase()) {
+    return NextResponse.json({ summary: null, user_rating: null });
   }
 
   const supabase = await createClient();

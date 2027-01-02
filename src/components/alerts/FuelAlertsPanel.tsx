@@ -2,6 +2,8 @@
 
 import Link from "next/link";
 import { useCallback, useEffect, useState } from "react";
+import { AccountsUnavailable } from "@/components/layout/AccountsUnavailable";
+import { useAccountsAvailable } from "@/hooks/useAccountsAvailable";
 import { usePushNotifications } from "@/hooks/usePushNotifications";
 import { useUser } from "@/hooks/useUser";
 import type { AlertType } from "@/lib/types/alerts";
@@ -16,6 +18,7 @@ interface Subscription {
 
 export function FuelAlertsPanel() {
   const { user, loading: authLoading } = useUser();
+  const accountsAvailable = useAccountsAvailable();
   const {
     pushAvailable,
     pushEnabled,
@@ -100,6 +103,8 @@ export function FuelAlertsPanel() {
     await fetch(`/api/alerts/${id}`, { method: "DELETE" });
     load();
   }
+
+  if (!accountsAvailable) return <AccountsUnavailable feature="Fuel alerts are" />;
 
   if (authLoading) {
     return <p className="text-sm text-zinc-500">Loading…</p>;

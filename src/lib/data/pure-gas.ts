@@ -61,6 +61,14 @@ export function loadPureGasDataset(): PureGasDataset | null {
 export const PURE_GAS_ID_PREFIX = "pg-";
 
 let cachedStations: StationWithMeta[] | null = null;
+let notesById: Map<string, string | null> | null = null;
+
+/** Drops placeholder text left in the source list. */
+export function usefulNote(note: string | null | undefined): string | null {
+  const text = note?.trim();
+  return !text || /^comments?$|^bulk imported/i.test(text) ? null : text;
+}
+
 let stationsById: Map<string, StationWithMeta> | null = null;
 
 export function getAllPureGasStations(): StationWithMeta[] {
@@ -98,7 +106,15 @@ export function getAllPureGasStations(): StationWithMeta[] {
 
 export function findPureGasStation(id: string): StationWithMeta | null {
   stationsById ??= new Map(getAllPureGasStations().map((s) => [s.id, s]));
-  return stationsById.get(id) ?? null;
+  const station = stationsById.get(id);
+  if (!station) return null;
+  notesById ??= new Map(
+    loadPureGasDataset()?.stations.map((row) => [
+      `${PURE_GAS_ID_PREFIX}${row.pure_gas_id}`,
+      usefulNote(row.notes),
+    ])
+  );
+  return { ...station, notes: notesById.get(id) ?? null };
 }
 
 export function getPureGasImportedAt(): string | null {
