@@ -72,6 +72,8 @@ export function StationRatings({ stationId }: { stationId: string }) {
     }
   }
 
+  if (!summary && !user) return null;
+
   return (
     <div className="mt-6">
       <h2 className="text-sm font-semibold text-zinc-900">Fuel quality ratings</h2>

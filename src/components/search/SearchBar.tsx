@@ -9,6 +9,8 @@ export interface SearchFilters {
   city: string;
   state: string;
   classification: StationClassification | "";
+  /** Only stations listing this octane or higher; 0 for any. */
+  minOctane: number;
 }
 
 export interface GeocodeSuggestion {
@@ -319,6 +321,20 @@ export function SearchBar({
               <option value="car">Car stations</option>
               <option value="boat">Boat docks</option>
               <option value="dual">Car & boat</option>
+            </select>
+            <select
+              aria-label="Octane"
+              value={filters.minOctane}
+              onChange={(e) =>
+                onChange({ ...filters, minOctane: Number(e.target.value) })
+              }
+              className="rounded-xl border border-zinc-200 px-3 py-2 text-sm outline-none ring-sky-500 focus:ring-2"
+            >
+              <option value={0}>Any octane</option>
+              <option value={89}>89 or higher</option>
+              <option value={91}>91 or higher</option>
+              <option value={93}>93 or higher</option>
+              <option value={100}>100 or higher (race)</option>
             </select>
           </div>
         )}

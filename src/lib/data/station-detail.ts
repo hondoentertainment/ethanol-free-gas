@@ -1,4 +1,4 @@
-import { findPureGasStation, PURE_GAS_ID_PREFIX } from "@/lib/data/pure-gas";
+import { findPureGasStation, PURE_GAS_ID_PREFIX, usefulNote } from "@/lib/data/pure-gas";
 import { enrichStation, MOCK_STATIONS } from "@/lib/data/stations";
 import { markDatabaseDown, shouldTryDatabase } from "@/lib/data/database-status";
 import { reportError } from "@/lib/observability/report";
@@ -120,7 +120,7 @@ export async function getStationDetail(id: string): Promise<StationDetail | null
   const enriched = enrichStation(station as Station, verificationRows);
 
   return {
-    station: enriched,
+    station: { ...enriched, notes: usefulNote(enriched.notes) },
     verifications: verificationRows,
     photos: (photos ?? []) as StationPhoto[],
   };

@@ -3,6 +3,7 @@ import {
   parseClassificationFromRequest,
   queryStationsWithSource,
 } from "@/lib/data/query-stations";
+import { getPureGasImportedAt } from "@/lib/data/pure-gas";
 import { encodeStations } from "@/lib/data/compact-stations";
 import { isSupabaseConfigured } from "@/lib/supabase/config";
 import { createClient } from "@/lib/supabase/server";
@@ -69,6 +70,7 @@ export async function GET(request: NextRequest) {
           : { stations }),
         count: stations.length,
         source,
+        ...(source === "pure-gas" && { updated_at: getPureGasImportedAt() }),
       },
       {
         headers: {

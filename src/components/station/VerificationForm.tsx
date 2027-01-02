@@ -3,6 +3,8 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 import { useState } from "react";
+import { AccountsUnavailable } from "@/components/layout/AccountsUnavailable";
+import { useAccountsAvailable } from "@/hooks/useAccountsAvailable";
 import { useUser } from "@/hooks/useUser";
 import type { VerificationStatus } from "@/lib/types/station";
 import { VERIFICATION_STATUS_LABELS } from "@/lib/utils/listing-status";
@@ -71,6 +73,7 @@ export function VerificationForm({
 }: VerificationFormProps) {
   const pathname = usePathname();
   const { user, loading: authLoading } = useUser();
+  const accountsAvailable = useAccountsAvailable();
   const [submitting, setSubmitting] = useState(false);
   const [message, setMessage] = useState<string | null>(null);
   const [pending, setPending] = useState<ReportOption | null>(null);
@@ -124,6 +127,8 @@ export function VerificationForm({
     setNotes("");
     setMessage(null);
   }
+
+  if (!accountsAvailable) return <AccountsUnavailable feature="Station reports are" />;
 
   if (authLoading) {
     return <p className="text-sm text-zinc-500">Checking sign-in status…</p>;

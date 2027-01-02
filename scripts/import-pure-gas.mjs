@@ -4,9 +4,10 @@
  * Output: data/pure-gas-stations.json
  */
 
-import { writeFileSync, mkdirSync } from "fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "fs";
 import { dirname, join } from "path";
 import { fileURLToPath } from "url";
+import { checkImportSize, formatDataset } from "./lib/dataset.mjs";
 import { fetchAllPureGasStations } from "./lib/pure-gas.mjs";
 
 const __dirname = dirname(fileURLToPath(import.meta.url));
@@ -21,6 +22,11 @@ async function main() {
 
   console.log(`\nImported ${stations.length} stations (${skipped} skipped).`);
 
+  const previous = existsSync(OUT_PATH)
+    ? JSON.parse(readFileSync(OUT_PATH, "utf-8")).stations.length
+    : 0;
+  checkImportSize(stations.length, previous);
+
   const output = {
     imported_at: new Date().toISOString(),
     source: "https://www.pure-gas.org/",
@@ -31,7 +37,7 @@ async function main() {
   };
 
   mkdirSync(dirname(OUT_PATH), { recursive: true });
-  writeFileSync(OUT_PATH, JSON.stringify(output));
+  writeFileSync(OUT_PATH, formatDataset(output));
   console.log(`Written to ${OUT_PATH}`);
 }
 

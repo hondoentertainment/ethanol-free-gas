@@ -10,6 +10,7 @@ import { PhotoGallery, PhotoUpload } from "@/components/station/StationPhotos";
 import { StationRatings } from "@/components/station/StationRatings";
 import { VerificationBadge } from "@/components/station/VerificationBadge";
 import { ListingStatusBadge, ListingStatusBanner } from "@/components/station/ListingStatus";
+import { SaveStationButton } from "@/components/station/SaveStationButton";
 import { ShareStationButton } from "@/components/station/ShareStationButton";
 import { StationMapPreview } from "@/components/station/StationMapPreview";
 import { StationNearbyList } from "@/components/station/StationNearbyList";
@@ -195,12 +196,22 @@ export function StationDetailClient({
           )}
         </dl>
 
+        {station.notes && (
+          <div className="mt-4 rounded-xl bg-zinc-50 px-4 py-3 text-sm">
+            <h2 className="font-semibold text-zinc-900">Notes on this listing</h2>
+            <p className="mt-1 whitespace-pre-line break-words text-zinc-700">
+              {station.notes}
+            </p>
+          </div>
+        )}
+
         <div className="mt-6 flex flex-wrap items-center gap-3">
           <DirectionsLinks
             lat={station.lat}
             lng={station.lng}
             label={station.name}
           />
+          <SaveStationButton station={station} />
           <ShareStationButton stationId={station.id} stationName={station.name} />
         </div>
 

@@ -4,7 +4,7 @@ import { filterStations, type MapFilterOptions } from "@/lib/map/filter-stations
 
 const all = getAllPureGasStations();
 const base: MapFilterOptions = {
-  filters: { q: "", city: "", state: "", classification: "" },
+  filters: { q: "", city: "", state: "", classification: "", minOctane: 0 },
   place: null,
   userLocation: null,
   nearbyOnly: false,
@@ -35,6 +35,15 @@ describe("filterStations", () => {
     const closed = [{ ...all[0], listing_status: "closed" as const }];
     expect(filterStations(closed, base)).toHaveLength(0);
     expect(filterStations(closed, { ...base, hideInactive: false })).toHaveLength(1);
+  });
+
+  it("keeps stations with the octane asked for", () => {
+    const results = filterStations(all, {
+      ...base,
+      filters: { ...base.filters, minOctane: 93 },
+    });
+    expect(results.length).toBeGreaterThan(500);
+    expect(results.length).toBeLessThan(all.length / 5);
   });
 
   it("limits to the user's area when nearby is on", () => {

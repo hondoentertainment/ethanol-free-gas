@@ -6,6 +6,7 @@ import { MapView } from "@/components/map/MapView";
 import { MapLegend } from "@/components/map/MapLegend";
 import { StationListDrawer } from "@/components/map/StationListDrawer";
 import { ClassificationFilterChips } from "@/components/search/ClassificationFilterChips";
+import { FuelPlanPanel } from "@/components/route/FuelPlanPanel";
 import { RouteSearchPanel } from "@/components/search/RouteSearchPanel";
 import {
   SearchBar,
@@ -15,6 +16,7 @@ import {
 import { StationBottomSheet } from "@/components/station/StationBottomSheet";
 import { VerifyStationNudge } from "@/components/map/VerifyStationNudge";
 import { useProfile } from "@/hooks/useProfile";
+import { useSavedStations } from "@/hooks/useSavedStations";
 import { decodeStations } from "@/lib/data/compact-stations";
 import {
   filterStations,
@@ -28,12 +30,15 @@ import {
   type MapViewport,
 } from "@/lib/offline/map-viewport-cache";
 import { saveRoute } from "@/lib/offline/saved-routes";
+import { savedStationMatcher } from "@/lib/offline/saved-stations";
+import { planFuelStops, routeMiles } from "@/lib/route/plan-stops";
 import type { StationWithMeta } from "@/lib/types/station";
 import {
   buildRouteShareUrl,
   parseRouteParams,
   type RouteEndpoints,
 } from "@/lib/utils/route-share";
+import { hasOctane } from "@/lib/utils/octane";
 import { relativeTime } from "@/lib/utils/relative-time";
 
 const EMPTY_FILTERS: SearchFilters = {
@@ -41,7 +46,10 @@ const EMPTY_FILTERS: SearchFilters = {
   city: "",
   state: "",
   classification: "",
+  minOctane: 0,
 };
+
+const DEFAULT_RANGE_MILES = 200;
 
 type LatLng = { lat: number; lng: number };
 type DataSource = "supabase" | "pure-gas" | "demo" | "cache";
@@ -68,8 +76,13 @@ export function HomeMapPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [dataSource, setDataSource] = useState<DataSource | null>(null);
+  const [updatedAt, setUpdatedAt] = useState<string | null>(null);
   const [routeMode, setRouteMode] = useState(false);
   const [nearbyOnly, setNearbyOnly] = useState(false);
+  const savedStations = useSavedStations();
+  const [savedOnly, setSavedOnly] = useState(false);
+  const [rangeMiles, setRangeMiles] = useState(DEFAULT_RANGE_MILES);
+  const [onlyStops, setOnlyStops] = useState(false);
   const [hideInactive, setHideInactive] = useState(true);
   const [listOpen, setListOpen] = useState(false);
   const [cachedViewport] = useState<MapViewport | null>(() =>
@@ -118,16 +131,52 @@ export function HomeMapPage() {
     [filters.classification, router]
   );
 
+  const routeStations = useMemo(
+    () =>
+      filters.minOctane
+        ? allStations.filter((s) => hasOctane(s.fuel_type, filters.minOctane))
+        : allStations,
+    [allStations, filters.minOctane]
+  );
+
+  const fuelPlan = useMemo(
+    () =>
+      routeMode && routePolyline
+        ? planFuelStops(routeStations, routeMiles(routePolyline), rangeMiles)
+        : null,
+    [routeMode, routePolyline, routeStations, rangeMiles]
+  );
+
   const displayStations = useMemo(() => {
-    if (routeMode) return allStations;
-    return filterStations(allStations, {
+    if (routeMode) {
+      return onlyStops && fuelPlan?.stops.length
+        ? fuelPlan.stops.map((stop) => stop.station)
+        : routeStations;
+    }
+    const pool = savedOnly
+      ? allStations.filter(savedStationMatcher(savedStations))
+      : allStations;
+    return filterStations(pool, {
       filters,
       place,
       userLocation,
       nearbyOnly,
       hideInactive,
     });
-  }, [allStations, filters, place, nearbyOnly, hideInactive, userLocation, routeMode]);
+  }, [
+    allStations,
+    filters,
+    place,
+    nearbyOnly,
+    hideInactive,
+    userLocation,
+    routeMode,
+    routeStations,
+    fuelPlan,
+    onlyStops,
+    savedOnly,
+    savedStations,
+  ]);
 
   /** Loads the full station list, showing the saved copy until it arrives. */
   const loadStations = useCallback(async (options?: { fit?: boolean }) => {
@@ -156,6 +205,7 @@ export function HomeMapPage() {
 
       setAllStations(stations);
       setDataSource(data.source);
+      setUpdatedAt(data.updated_at ?? null);
       void cacheStations(stations);
     } catch {
       const cached = await cachedPromise;
@@ -216,6 +266,8 @@ export function HomeMapPage() {
       setRouteMode(true);
       setRouteEndpoints(endpoints);
       setNearbyOnly(false);
+      setSavedOnly(false);
+      setOnlyStops(false);
       setDataSource(source);
       setError(null);
       setLoading(false);
@@ -334,13 +386,20 @@ export function HomeMapPage() {
     setFilters(EMPTY_FILTERS);
     setPlace(null);
     setNearbyOnly(false);
+    setSavedOnly(false);
     fitToResults();
   }
 
   const hasActiveFilters =
     Boolean(
-      filters.q || filters.city || filters.state || filters.classification
-    ) || nearbyOnly;
+      filters.q ||
+        filters.city ||
+        filters.state ||
+        filters.classification ||
+        filters.minOctane
+    ) ||
+    nearbyOnly ||
+    savedOnly;
 
   async function copyRouteLink() {
     if (!routeEndpoints) return;
@@ -363,6 +422,8 @@ export function HomeMapPage() {
 
   const listTitle = routeMode
     ? "Stations along route"
+    : savedOnly
+      ? "Saved stations"
     : place
       ? `Within ${NEARBY_RADIUS_MILES} miles of ${place.label.split(",")[0]}`
       : nearbyOnly
@@ -446,6 +507,18 @@ export function HomeMapPage() {
       </div>
 
       <div className="absolute bottom-4 right-3 z-20 flex flex-col items-end gap-2 safe-bottom">
+        {fuelPlan && (
+          <button
+            type="button"
+            onClick={() => {
+              setSelectedStation(null);
+              setListOpen(true);
+            }}
+            className="rounded-full bg-white px-4 py-2.5 text-sm font-semibold text-sky-800 shadow-lg ring-1 ring-sky-200 hover:bg-sky-50 focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600"
+          >
+            Plan fill-ups
+          </button>
+        )}
         {!routeMode && (
           <div className="flex flex-col gap-1.5 rounded-2xl bg-white/95 p-1.5 shadow-lg ring-1 ring-zinc-200 backdrop-blur-sm">
             <button
@@ -494,6 +567,23 @@ export function HomeMapPage() {
             >
               Fit all pins
             </button>
+            {(savedStations.length > 0 || savedOnly) && (
+              <button
+                type="button"
+                aria-pressed={savedOnly}
+                onClick={() => {
+                  setSavedOnly((v) => !v);
+                  fitToResults();
+                }}
+                className={`rounded-xl px-3 py-2 text-sm font-medium focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-sky-600 ${
+                  savedOnly
+                    ? "bg-amber-500 text-zinc-950 hover:bg-amber-400"
+                    : "text-zinc-800 hover:bg-zinc-100"
+                }`}
+              >
+                <span aria-hidden="true">★</span> Saved ({savedStations.length})
+              </button>
+            )}
           </div>
         )}
         <button
@@ -529,6 +619,12 @@ export function HomeMapPage() {
           >
             pure-gas.org
           </a>
+          {updatedAt &&
+            `, updated ${new Date(updatedAt).toLocaleDateString("en-US", {
+              month: "short",
+              day: "numeric",
+              year: "numeric",
+            })}`}
         </div>
       )}
 
@@ -589,6 +685,23 @@ export function HomeMapPage() {
         title={listTitle}
         onClearFilters={clearFilters}
         hasActiveFilters={hasActiveFilters}
+        header={
+          fuelPlan &&
+          routeEndpoints && (
+            <FuelPlanPanel
+              plan={fuelPlan}
+              rangeMiles={rangeMiles}
+              onRangeChange={setRangeMiles}
+              onlyStops={onlyStops}
+              onOnlyStopsChange={(only) => {
+                setOnlyStops(only);
+                fitToResults();
+              }}
+              endpoints={routeEndpoints}
+              onSelectStation={setSelectedStation}
+            />
+          )
+        }
       />
 
       <StationBottomSheet

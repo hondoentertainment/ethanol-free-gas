@@ -19,6 +19,7 @@ export function StationListDrawer({
   title,
   onClearFilters,
   hasActiveFilters,
+  header,
 }: {
   open: boolean;
   onClose: () => void;
@@ -28,6 +29,8 @@ export function StationListDrawer({
   title: string;
   onClearFilters?: () => void;
   hasActiveFilters?: boolean;
+  /** Shown above the stations and scrolled with them. */
+  header?: React.ReactNode;
 }) {
   const dialogRef = useFocusTrap<HTMLDivElement>(open, onClose);
 
@@ -66,6 +69,7 @@ export function StationListDrawer({
           </button>
         </div>
         <div className="grid grid-cols-1 gap-2 overflow-y-auto p-3">
+          {header}
           {stations.length === 0 ? (
             <div className="flex flex-col items-center gap-3 py-8 text-center">
               <p className="text-sm text-zinc-500">

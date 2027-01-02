@@ -50,14 +50,21 @@ Two mechanisms (use one or both):
 
 Check logs: Vercel → Project → Cron Jobs.
 
-### GitHub Actions (optional backup)
+### GitHub Actions
 
-`.github/workflows/weekly-import.yml` — Sunday 07:00 UTC:
+`.github/workflows/weekly-import.yml` runs Sunday 07:00 UTC, as two independent jobs:
 
-- `npm run import:pure-gas`
-- `npm run import:supabase`
+- **bundled-list** refreshes `data/pure-gas-stations.json`, the list the app uses
+  when the database is down, and opens a pull request with the changes. It needs
+  no database. Turn on Settings → Actions → General → "Allow GitHub Actions to
+  create and approve pull requests", or open the pull request yourself from the
+  `automated/station-data` branch.
+- **database** upserts the same data to Supabase. Requires GitHub secrets
+  `NEXT_PUBLIC_SUPABASE_URL` and `SUPABASE_SERVICE_ROLE_KEY`.
 
-Requires GitHub secrets: `NEXT_PUBLIC_SUPABASE_URL`, `SUPABASE_SERVICE_ROLE_KEY`.
+An import that comes back with under 90% of the current stations is refused.
+GitHub disables the schedule after 60 days without repository activity. Turn it
+back on from the Actions tab.
 
 ## Manual import
 
@@ -85,6 +92,7 @@ Or use **Run full import** in `/admin`.
 | Check | How |
 |-------|-----|
 | App up | `/api/health` returns `status: ok` |
+| Accounts up | `/api/status` returns `accounts: true` (false shows visitors a notice) |
 | Station count | `checks.station_count` > 17,000 |
 | Mapbox | `checks.mapbox: true` when token set |
 | Resend | `checks.resend: true` when email configured |
